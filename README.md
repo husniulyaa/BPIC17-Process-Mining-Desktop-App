@@ -121,6 +121,14 @@ Jika Anda ingin menguji menggunakan dataset asli **BPI Challenge 2017** (~1,2 ju
 2. Unduh file **`BPI Challenge 2017.xes.gz`** (jika terbungkus `.zip`, ekstrak dulu `.zip`-nya hingga terlihat file `.xes.gz` atau `.xes`).
 3. Anda **tidak wajib** mengekstrak `.xes.gz` secara manual — tombol **`Open Data…`** di aplikasi **Disco - Lite** dapat langsung membuka file `.xes.gz` maupun `.xes`!
 
+### Dataset Sepsis dan aturan validasi
+
+Dataset Sepsis dapat dibuka melalui **`Open Data…`** dari `data/Sepsis Cases - Event Log.xes` apabila file tersebut tersedia secara lokal. Dataset tidak disertakan atau dilacak oleh Git. Loader juga menerima `.xes.gz` langsung; arsip dibuka di direktori sementara dan file sumber tidak diubah.
+
+XES dan XES.GZ menggunakan kontrak yang sama: `case:concept:name`, `concept:name`, dan `time:timestamp` wajib. Timestamp dinormalisasi ke UTC, event diurutkan stabil berdasarkan case dan waktu, dan seluruh atribut tambahan—termasuk `org:group` bila tersedia—dipertahankan. `org:resource` dan `lifecycle:transition` tidak diwajibkan. Event dengan Case ID/Activity kosong atau timestamp kosong/tidak valid menyebabkan import gagal dengan jumlah nilai invalid; loader tidak membuang event tersebut diam-diam.
+
+Overview menghitung statistik dari DataFrame aktif. **Attributes** adalah jumlah kolom DataFrame hasil normalisasi, termasuk `case:concept:name`; atribut klinis/event tambahan tetap dihitung dan dipertahankan.
+
 ---
 
 ## 4. Panduan Menggunakan Fitur di Dalam Aplikasi
@@ -212,7 +220,7 @@ BPIC17-Process-Mining-Desktop-App/
 │   └── tabular_importer.py
 │
 ├── tests/                               # Rangkaian pengujian otomatis (Pytest / Unittest)
-└── data/                                # Folder lokal penyimpanan ekstraksi dataset (gitignored)
+└── data/                                # Folder lokal dataset (gitignored)
 ```
 
 ---

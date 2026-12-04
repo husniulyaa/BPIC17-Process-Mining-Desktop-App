@@ -467,7 +467,9 @@ class TabularImporterTests(unittest.TestCase):
         self.assertEqual(meta["orphan_events_dropped"], 1)
         self.assertEqual(meta["missing_activity_dropped"], 1)
         self.assertEqual(meta["missing_timestamp_dropped"], 1)
+        self.assertEqual(meta["case_count"], 1)
         self.assertEqual(meta["event_count"], 2)
+        self.assertEqual(len(meta["warnings"]), 3)
         self.assertEqual(clean_df["concept:name"].tolist(), ["Order", "Ship"])
 
 

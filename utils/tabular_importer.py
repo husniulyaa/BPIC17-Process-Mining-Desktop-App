@@ -15,16 +15,15 @@ project's standard XES DataFrame contract:
 - ``concept:name``
 - ``time:timestamp``
 - ``org:resource`` (optional)
+- ``org:group`` (optional)
 - ``lifecycle:transition`` (optional)
 """
 
 from __future__ import annotations
 
 import csv
-import gzip
 from pathlib import Path
 import re
-import shutil
 from typing import Any, Mapping, Sequence
 import xml.etree.ElementTree as ET
 import zipfile
@@ -257,7 +256,6 @@ def read_raw_data_file(
     encoding: str = "utf-8",
     delimiter: str = "auto",
     use_quotes: bool = True,
-    extract_dir: Path | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Read any supported event/data file into a DataFrame plus source metadata."""
     if not isinstance(file_path, (str, Path)) or not str(file_path).strip():
@@ -271,16 +269,7 @@ def read_raw_data_file(
 
     # 1. XES / XES.GZ -> delegate to validated XES loader
     if lower_name.endswith(".xes") or lower_name.endswith(".xes.gz"):
-        target_xes = path
-        if lower_name.endswith(".xes.gz"):
-            out_dir = extract_dir or (path.resolve().parent / "data")
-            out_dir.mkdir(parents=True, exist_ok=True)
-            extracted = out_dir / path.name[:-3]
-            if not extracted.exists():
-                with gzip.open(path, "rb") as fin, extracted.open("wb") as fout:
-                    shutil.copyfileobj(fin, fout)
-            target_xes = extracted
-        df, meta = load_xes(target_xes)
+        df, meta = load_xes(path)
         info = dict(meta)
         info["is_xes"] = True
         info["source_path"] = str(path)
@@ -634,7 +623,7 @@ def apply_column_mapping(
     if missing_ts_dropped > 0:
         warnings.append(f"Dropped {missing_ts_dropped:,} event(s) missing a valid Timestamp.")
 
-    optional_present = validate_event_dataframe(out)
+    optional_present = validate_event_dataframe(out, validate_values=True)
     metadata = {
         "case_count": int(out[CASE_ID_ATTRIBUTE].nunique()),
         "event_count": len(out),

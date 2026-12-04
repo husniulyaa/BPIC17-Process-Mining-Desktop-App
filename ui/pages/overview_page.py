@@ -114,7 +114,11 @@ def calculate_case_durations(event_df: pd.DataFrame) -> pd.DataFrame:
 
 def _compute_statistics_bundle(event_df: pd.DataFrame) -> dict[str, Any]:
     """Compute global statistics, histograms, and view tables without iterrows()."""
-    validate_event_dataframe(event_df, allow_empty=True)
+    validate_event_dataframe(
+        event_df,
+        allow_empty=True,
+        validate_values=True,
+    )
     if event_df.empty:
         return {"empty": True}
 
@@ -348,6 +352,7 @@ def _compute_statistics_bundle(event_df: pd.DataFrame) -> dict[str, Any]:
             "events": f"{total_events:,}",
             "cases": f"{total_cases:,}",
             "activities": f"{total_activities:,}",
+            "attributes": f"{len(event_df.columns):,}",
             "resources": f"{total_resources:,}" if has_res else "N/A",
             "median_dur": median_dur_str,
             "mean_dur": mean_dur_str,
@@ -565,6 +570,7 @@ class OverviewPage(QWidget):
                 ("events", "Events"),
                 ("cases", "Cases"),
                 ("activities", "Activities"),
+                ("attributes", "Attributes"),
                 ("resources", "Resources"),
                 ("median_dur", "Median case duration"),
                 ("mean_dur", "Mean case duration"),
