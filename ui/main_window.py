@@ -100,13 +100,11 @@ class _FileReadWorker(QThread):
         try:
             fname = Path(self._file_path).name
             self.stage_changed.emit(f"Reading '{fname}'…")
-            extract_dir = Path(__file__).resolve().parent.parent / "data"
             df, info = read_raw_data_file(
                 self._file_path,
                 encoding=self._encoding,
                 delimiter=self._delimiter,
                 use_quotes=self._use_quotes,
-                extract_dir=extract_dir,
             )
             self.stage_changed.emit(
                 f"Loaded {len(df):,} rows · preparing column configuration…"
@@ -570,6 +568,18 @@ class MainWindow(QMainWindow):
             case_count=meta.get("case_count"),
         )
         self._switch_to_tab(TAB_MAP)
+        warnings = meta.get("warnings", [])
+        if warnings and self.isVisible():
+            warning_details = "\n".join(str(warning) for warning in warnings)
+            warning_details += (
+                f"\n\nRetained {int(meta['case_count']):,} cases and "
+                f"{int(meta['event_count']):,} valid events."
+            )
+            QMessageBox.warning(
+                self,
+                "Some events were excluded",
+                warning_details,
+            )
 
     def _on_mapping_failed(self, msg: str) -> None:
         self.show_error(f"Column mapping error: {msg}")
