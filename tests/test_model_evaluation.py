@@ -128,3 +128,26 @@ def test_check_model_soundness_handles_none() -> None:
     assert res["is_sound"] is None
     assert res["status"] == "N/A"
     assert res["reason"] is not None
+
+
+def test_soundness_timeout_does_not_block_other_metrics() -> None:
+    """Jika soundness melewati batas waktu, status N/A tetapi 4 metrik lain tetap dihitung."""
+    df = _sample_event_df()
+    net, im, fm = pm4py.discover_petri_net_inductive(df, noise_threshold=0.0)
+
+    res = evaluate_petri_net_model(
+        df,
+        net,
+        im,
+        fm,
+        algorithm_name="Inductive Miner",
+        soundness_timeout=0.001,
+    )
+
+    assert res["soundness"]["is_sound"] is None
+    assert res["soundness"]["status"] == "N/A"
+    assert "melewati batas waktu" in (res["soundness"]["reason"] or "")
+    assert any("melewati batas waktu" in w for w in res["warnings"])
+
+    for metric_name in ("fitness", "precision", "generalization", "simplicity"):
+        assert isinstance(res["metrics"][metric_name]["value"], float)
