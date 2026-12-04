@@ -7,10 +7,35 @@ untuk model hasil discovery Alpha Miner dan Inductive Miner.
 
 from __future__ import annotations
 
+import multiprocessing
 from typing import Any, Callable
 
 import pandas as pd
 import pm4py
+
+DEFAULT_SOUNDNESS_TIMEOUT = 15.0
+
+
+def _soundness_worker(
+    net: Any,
+    initial_marking: Any,
+    final_marking: Any,
+    result_queue: Any,
+) -> None:
+    """Worker terpisah untuk menjalankan pm4py.check_soundness agar bisa di-timeout."""
+    try:
+        is_sound, diagnostics = pm4py.check_soundness(
+            net, initial_marking, final_marking
+        )
+        result_queue.put(
+            {
+                "ok": True,
+                "is_sound": bool(is_sound),
+                "diagnostics": diagnostics if isinstance(diagnostics, dict) else None,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001
+        result_queue.put({"ok": False, "error": str(exc)})
 
 
 def _safe_metric(fn: Callable[[], float | dict[str, Any]]) -> dict[str, Any]:
@@ -41,8 +66,12 @@ def check_model_soundness(
     net: Any,
     initial_marking: Any,
     final_marking: Any,
+    timeout: float | None = DEFAULT_SOUNDNESS_TIMEOUT,
 ) -> dict[str, Any]:
-    """Menguji soundness model Petri net menggunakan PM4Py.
+    """Menguji soundness model Petri net menggunakan PM4Py dengan batas waktu.
+
+    Pengujian dijalankan pada proses terpisah ketika ``timeout`` disetel agar
+    eksekusi WOFLAN yang macet pada Petri net kompleks dapat dihentikan bersih.
 
     Returns:
         Dict berisi ``is_sound`` (bool | None), ``status`` ('Sound' / 'Unsound' / 'N/A'),
@@ -56,23 +85,105 @@ def check_model_soundness(
             "diagnostics": None,
         }
 
-    try:
-        is_sound, diagnostics = pm4py.check_soundness(
-            net, initial_marking, final_marking
-        )
+    if timeout is None:
+        try:
+            is_sound, diagnostics = pm4py.check_soundness(
+                net, initial_marking, final_marking
+            )
+            return {
+                "is_sound": bool(is_sound),
+                "status": "Sound" if is_sound else "Unsound",
+                "reason": (
+                    None
+                    if is_sound
+                    else "Model Petri net tidak memenuhi kriteria soundness (WOFLAN)."
+                ),
+                "diagnostics": diagnostics if isinstance(diagnostics, dict) else None,
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "is_sound": None,
+                "status": "N/A",
+                "reason": f"Gagal menguji soundness: {exc}",
+                "diagnostics": None,
+            }
+
+    if timeout <= 0:
         return {
-            "is_sound": bool(is_sound),
+            "is_sound": None,
+            "status": "N/A",
+            "reason": f"Pengujian soundness melewati batas waktu ({timeout:g} detik).",
+            "diagnostics": None,
+        }
+
+    ctx = multiprocessing.get_context("spawn")
+    result_queue = ctx.Queue(maxsize=1)
+    proc = ctx.Process(
+        target=_soundness_worker,
+        args=(net, initial_marking, final_marking, result_queue),
+        daemon=True,
+    )
+
+    try:
+        proc.start()
+        proc.join(timeout=timeout)
+
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=2.0)
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=1.0)
+            return {
+                "is_sound": None,
+                "status": "N/A",
+                "reason": (
+                    f"Pengujian soundness melewati batas waktu ({timeout:g} detik)."
+                ),
+                "diagnostics": None,
+            }
+
+        if result_queue.empty():
+            return {
+                "is_sound": None,
+                "status": "N/A",
+                "reason": "Proses pengujian soundness berhenti tanpa mengembalikan hasil.",
+                "diagnostics": None,
+            }
+
+        payload = result_queue.get_nowait()
+        if not payload.get("ok"):
+            return {
+                "is_sound": None,
+                "status": "N/A",
+                "reason": f"Gagal menguji soundness: {payload.get('error', 'Unknown error')}",
+                "diagnostics": None,
+            }
+
+        is_sound = bool(payload["is_sound"])
+        return {
+            "is_sound": is_sound,
             "status": "Sound" if is_sound else "Unsound",
-            "reason": None if is_sound else "Model Petri net tidak memenuhi kriteria soundness (WOFLAN).",
-            "diagnostics": diagnostics if isinstance(diagnostics, dict) else None,
+            "reason": (
+                None
+                if is_sound
+                else "Model Petri net tidak memenuhi kriteria soundness (WOFLAN)."
+            ),
+            "diagnostics": payload.get("diagnostics"),
         }
     except Exception as exc:  # noqa: BLE001
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=1.0)
         return {
             "is_sound": None,
             "status": "N/A",
             "reason": f"Gagal menguji soundness: {exc}",
             "diagnostics": None,
         }
+    finally:
+        result_queue.close()
+        result_queue.join_thread()
 
 
 def evaluate_petri_net_model(
@@ -81,12 +192,14 @@ def evaluate_petri_net_model(
     initial_marking: Any,
     final_marking: Any,
     algorithm_name: str = "",
+    soundness_timeout: float | None = DEFAULT_SOUNDNESS_TIMEOUT,
 ) -> dict[str, Any]:
     """Mengevaluasi model Petri net terhadap event log.
 
-    Menghitung soundness, fitness, precision, generalization, dan simplicity.
-    Jika salah satu metrik gagal dihitung, nilainya diisi ``'N/A'`` beserta alasan
-    kegagalannya agar aplikasi GUI tidak crash.
+    Menghitung fitness, precision, generalization, dan simplicity terlebih dahulu,
+    lalu menguji soundness dengan batas waktu (``soundness_timeout``) agar model
+    kompleks tidak menahan metrik lainnya. Jika salah satu metrik gagal atau
+    melewati batas waktu, nilainya diisi ``'N/A'`` beserta alasannya.
     """
     warnings: list[str] = []
     algo_label = algorithm_name.strip() or "Unknown"
@@ -112,9 +225,11 @@ def evaluate_petri_net_model(
 
     if event_log is None or (isinstance(event_log, pd.DataFrame) and event_log.empty):
         reason = "Event log kosong atau bernilai None."
-        soundness = check_model_soundness(net, initial_marking, final_marking)
         simplicity = _safe_metric(
             lambda: pm4py.simplicity_petri_net(net, initial_marking, final_marking)
+        )
+        soundness = check_model_soundness(
+            net, initial_marking, final_marking, timeout=soundness_timeout
         )
         return {
             "algorithm": algo_label,
@@ -128,19 +243,12 @@ def evaluate_petri_net_model(
             "warnings": [reason],
         }
 
-    soundness = check_model_soundness(net, initial_marking, final_marking)
-    if soundness["is_sound"] is False:
-        warnings.append(
-            f"[{algo_label}] Model bersifat Unsound; beberapa metrik mungkin tidak akurat atau gagal dihitung."
-        )
-
+    # Hitung 4 metrik kualitas model terlebih dahulu agar tidak tertahan oleh WOFLAN.
+    simplicity = _safe_metric(
+        lambda: pm4py.simplicity_petri_net(net, initial_marking, final_marking)
+    )
     fitness = _safe_metric(
         lambda: pm4py.fitness_token_based_replay(
-            event_log, net, initial_marking, final_marking
-        )
-    )
-    precision = _safe_metric(
-        lambda: pm4py.precision_token_based_replay(
             event_log, net, initial_marking, final_marking
         )
     )
@@ -149,8 +257,10 @@ def evaluate_petri_net_model(
             event_log, net, initial_marking, final_marking
         )
     )
-    simplicity = _safe_metric(
-        lambda: pm4py.simplicity_petri_net(net, initial_marking, final_marking)
+    precision = _safe_metric(
+        lambda: pm4py.precision_token_based_replay(
+            event_log, net, initial_marking, final_marking
+        )
     )
 
     metrics = {
@@ -164,6 +274,17 @@ def evaluate_petri_net_model(
         if metric_res["value"] == "N/A" and metric_res["reason"]:
             warnings.append(f"[{algo_label}] {metric_name}: {metric_res['reason']}")
 
+    # Pengujian soundness dengan batas waktu agar tidak menggantung >30 menit.
+    soundness = check_model_soundness(
+        net, initial_marking, final_marking, timeout=soundness_timeout
+    )
+    if soundness["is_sound"] is False:
+        warnings.append(
+            f"[{algo_label}] Model bersifat Unsound; beberapa metrik mungkin tidak akurat atau gagal dihitung."
+        )
+    elif soundness["status"] == "N/A" and soundness["reason"]:
+        warnings.append(f"[{algo_label}] soundness: {soundness['reason']}")
+
     return {
         "algorithm": algo_label,
         "soundness": soundness,
@@ -175,6 +296,7 @@ def evaluate_petri_net_model(
 def compare_models(
     event_log: pd.DataFrame | Any,
     models: list[dict[str, Any]],
+    soundness_timeout: float | None = DEFAULT_SOUNDNESS_TIMEOUT,
 ) -> list[dict[str, Any]]:
     """Mengevaluasi beberapa model (misalnya Alpha Miner dan Inductive Miner) sekaligus.
 
@@ -190,6 +312,7 @@ def compare_models(
                 initial_marking=item.get("initial_marking"),
                 final_marking=item.get("final_marking"),
                 algorithm_name=str(item.get("algorithm", "")),
+                soundness_timeout=soundness_timeout,
             )
         )
     return results
