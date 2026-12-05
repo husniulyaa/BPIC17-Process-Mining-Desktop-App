@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QTableView,
 )
 
-from analysis.exercise_117 import SUBQUESTIONS, analyze_exercise_117
+from analysis.outcomes_and_cycle_time import SUBQUESTIONS, analyze_exercise_117
 from ui.disco_widgets import (
     DiscoBarDelegate,
     DiscoDarkChart,
@@ -241,10 +241,10 @@ class Exercise117Page(QWidget):
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
         self.lbl_title = QLabel("All Active Cases")
-        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: 700; color: #1E2226;")
+        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: 700;")
         self.lbl_rule = QLabel(COHORT_SPECS["11.7 A"]["rule"])
         self.lbl_rule.setWordWrap(True)
-        self.lbl_rule.setStyleSheet("color: #5E666E; font-size: 11px;")
+        self.lbl_rule.setStyleSheet("color: #8E9299; font-size: 11px;")
         title_col.addWidget(self.lbl_title)
         title_col.addWidget(self.lbl_rule)
         hdr.addLayout(title_col, 1)

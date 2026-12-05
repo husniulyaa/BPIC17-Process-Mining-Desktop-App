@@ -15,7 +15,7 @@ import unittest
 
 import pandas as pd
 
-from analysis.exercise_1122 import (
+from analysis.reaccepted_offers import (
     ACCEPTED_ACTIVITY,
     CANCELLED_ACTIVITY,
     EXERCISE_1122_ID,

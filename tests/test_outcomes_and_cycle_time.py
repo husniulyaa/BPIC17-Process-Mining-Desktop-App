@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from analysis.exercise_117 import REQUIRED_COLUMNS, analyze_exercise_117
+from analysis.outcomes_and_cycle_time import REQUIRED_COLUMNS, analyze_exercise_117
 
 CASE, ACT, TS = REQUIRED_COLUMNS
 CODES = ["11.7 A", "11.7 B", "11.7 C", "11.7 D", "11.7 E"]

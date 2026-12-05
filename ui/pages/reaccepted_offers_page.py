@@ -37,13 +37,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from analysis.exercise_1122 import (
+from analysis.reaccepted_offers import (
     ACCEPTED_ACTIVITY,
     CANCELLED_ACTIVITY,
     LIFECYCLE_ATTRIBUTE,
     RESOURCE_ATTRIBUTE,
     analyze_exercise_1122,
 )
+from ui.flux_components import get_theme_palette
 from ui.disco_widgets import (
     DiscoBarDelegate,
     DiscoDarkChart,
@@ -249,10 +250,11 @@ class _EvidenceTableModel(QAbstractTableModel):
             return self._ROLE_LABELS.get(raw_role, raw_role or "—")
 
         if role == Qt.ItemDataRole.BackgroundRole:
+            pal = get_theme_palette()
             if act == CANCELLED_ACTIVITY:
-                return QBrush(QColor("#FDECEC"))
+                return QBrush(QColor(pal["danger_soft"]))
             if act == ACCEPTED_ACTIVITY:
-                return QBrush(QColor("#E8F7EE"))
+                return QBrush(QColor(pal["emerald_soft"]))
         return None
 
 
@@ -285,14 +287,14 @@ class Exercise1122Page(QWidget):
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
         lbl_title = QLabel("Re-Accepted Cancelled Offers")
-        lbl_title.setStyleSheet("font-size: 18px; font-weight: 700; color: #1E2226;")
+        lbl_title.setStyleSheet("font-size: 18px; font-weight: 700;")
         self.lbl_rule = QLabel(
             "Identifies unique cases where an offer cancellation ('O_Cancelled') is "
             "followed at a strictly later timestamp by an offer acceptance ('O_Accepted') "
             "within the same case, whether adjacent or separated by intermediate events."
         )
         self.lbl_rule.setWordWrap(True)
-        self.lbl_rule.setStyleSheet("color: #5E666E; font-size: 11px;")
+        self.lbl_rule.setStyleSheet("color: #8E9299; font-size: 11px;")
         title_col.addWidget(lbl_title)
         title_col.addWidget(self.lbl_rule)
         hdr.addLayout(title_col, 1)
@@ -410,7 +412,7 @@ class Exercise1122Page(QWidget):
 
         ev_hdr = QHBoxLayout()
         self.lbl_evidence_title = QLabel("Cancellation → Acceptance Excerpt")
-        self.lbl_evidence_title.setStyleSheet("font-weight: 700; color: #3A4046;")
+        self.lbl_evidence_title.setObjectName("sectionLabel")
         ev_hdr.addWidget(self.lbl_evidence_title, 1)
 
         self.ev_toggle = DiscoSegmentedToggle([("flow", "Flow"), ("table", "Table")])
