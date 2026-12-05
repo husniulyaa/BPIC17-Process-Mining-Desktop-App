@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.flux_components import get_theme_palette
 from ui.disco_widgets import (
     DiscoDarkChart,
     DiscoKpiPanel,
@@ -240,12 +241,13 @@ class _TimelineTableModel(QAbstractTableModel):
                 )
 
         if role == Qt.ItemDataRole.BackgroundRole:
+            pal = get_theme_palette()
             if activity == "O_Cancelled":
-                return QBrush(QColor("#FDECEC"))
+                return QBrush(QColor(pal["danger_soft"]))
             if activity == "O_Accepted":
-                return QBrush(QColor("#E8F7EE"))
+                return QBrush(QColor(pal["emerald_soft"]))
             if activity in self._highlights:
-                return QBrush(QColor("#FFF3CD"))
+                return QBrush(QColor(pal["warning_soft"]))
 
         if role == Qt.ItemDataRole.TextAlignmentRole and col == 0:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -344,12 +346,11 @@ class CaseExplorerPage(QWidget):
         cases_layout.setContentsMargins(0, 0, 0, 0)
         cases_layout.setSpacing(0)
 
-        self.lbl_cases_header = QLabel("Cases (0)")
-        self.lbl_cases_header.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_cases_header = QLabel("CASES (0)")
+        self.lbl_cases_header.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.lbl_cases_header.setStyleSheet(
-            "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #F3F3F3,stop:1 #DFDFDF);"
-            "border: 1px solid #C5C5C5; border-bottom: none;"
-            "padding: 4px 8px; font-size: 11px; font-weight: 600; color: #555555;"
+            "padding: 8px 12px; font-size: 10px; font-weight: 700; "
+            "letter-spacing: 0.8px; color: #8E9299;"
         )
         cases_layout.addWidget(self.lbl_cases_header)
 
@@ -359,9 +360,6 @@ class CaseExplorerPage(QWidget):
         self.case_list.setItemDelegate(_SidebarItemDelegate(self.case_list))
         self.case_list.setUniformItemSizes(True)
         self.case_list.setMouseTracking(True)
-        self.case_list.setStyleSheet(
-            "QListView { background: #FFFFFF; border: 1px solid #C5C5C5; outline: none; }"
-        )
         self.case_list.selectionModel().currentChanged.connect(
             self._on_case_index_selected
         )
@@ -379,11 +377,9 @@ class CaseExplorerPage(QWidget):
         title_col = QVBoxLayout()
         title_col.setSpacing(1)
         self.lbl_case_title = QLabel("No case selected")
-        self.lbl_case_title.setStyleSheet(
-            "font-size: 18px; font-weight: 700; color: #1E2226;"
-        )
+        self.lbl_case_title.setStyleSheet("font-size: 18px; font-weight: 700;")
         self.lbl_case_subtitle = QLabel("Select a case from the left list to inspect its trace")
-        self.lbl_case_subtitle.setStyleSheet("color: #6B727A; font-size: 11px;")
+        self.lbl_case_subtitle.setStyleSheet("color: #8E9299; font-size: 11px;")
         title_col.addWidget(self.lbl_case_title)
         title_col.addWidget(self.lbl_case_subtitle)
         title_row.addLayout(title_col, 1)
@@ -471,14 +467,13 @@ class CaseExplorerPage(QWidget):
         attr_layout = QVBoxLayout(attr_panel)
         attr_layout.setContentsMargins(10, 6, 10, 6)
         attr_layout.setSpacing(4)
-        lbl_attr = QLabel("Selected Event Attributes (Source XES Traceability)")
-        lbl_attr.setStyleSheet("font-size: 11px; font-weight: 700; color: #495057;")
+        lbl_attr = QLabel("SELECTED EVENT ATTRIBUTES (SOURCE XES TRACEABILITY)")
+        lbl_attr.setStyleSheet("font-size: 10px; font-weight: 700; letter-spacing: 0.7px; color: #8E9299;")
         self.txt_event_inspector = QPlainTextEdit()
         self.txt_event_inspector.setReadOnly(True)
         self.txt_event_inspector.setMaximumHeight(115)
         self.txt_event_inspector.setStyleSheet(
-            "QPlainTextEdit { background: #FBFDFE; border: 1px solid #DDE2E8; "
-            "font-family: Consolas, monospace; font-size: 11px; }"
+            "font-family: Consolas, monospace; font-size: 11px;"
         )
         self.txt_event_inspector.setPlaceholderText(
             "Click any step card or table row to inspect all raw XES event attributes."

@@ -59,6 +59,7 @@ from core.data_contract import (
     validate_event_dataframe,
 )
 from ui.disco_widgets import DiscoSegmentedToggle, make_disco_search
+from ui.flux_components import get_theme_palette
 from ui.task_scheduler import GLOBAL_TASK_SCHEDULER
 from utils.case_timeline import format_human_duration
 
@@ -495,8 +496,26 @@ class _ZoomableGraphView(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.SmartViewportUpdate)
-        self.setStyleSheet("QGraphicsView { background: #FFFFFF; border: none; }")
+        self.setFrameShape(QFrame.Shape.NoFrame)
         self._zoom_pct = 100
+
+    def drawBackground(self, painter: QPainter, rect: QRectF) -> None:  # noqa: N802
+        pal = get_theme_palette()
+        painter.fillRect(rect, QColor(pal["canvas"]))
+        grid = 24
+        left = int(math.floor(rect.left() / grid) * grid)
+        top = int(math.floor(rect.top() / grid) * grid)
+        painter.setPen(QPen(QColor(pal["canvas_dot"]), 1.3))
+        pts: list[QPointF] = []
+        x = left
+        while x < rect.right():
+            y = top
+            while y < rect.bottom():
+                pts.append(QPointF(float(x), float(y)))
+                y += grid
+            x += grid
+        if pts:
+            painter.drawPoints(QPolygonF(pts))
 
     def set_zoom_percent(self, pct: int) -> None:
         pct = max(20, min(250, int(pct)))
@@ -602,32 +621,33 @@ def _disco_node_colors(
     ratio: float,
     mode: str,
 ) -> tuple[QColor, QColor, QColor, bool]:
-    """Return (top_color, bottom_color, border_color, use_white_text) like Disco."""
+    """Return (top_color, bottom_color, border_color, use_white_text) in FluxMine palette."""
     r = min(1.0, max(0.0, ratio))
+    pal = get_theme_palette()
+    is_dark = pal["name"] == "dark"
+
+    if is_dark:
+        if mode == "performance":
+            top = QColor(int(24 + r * 54), int(26 + r * 14), int(28 - r * 10))
+            bot = QColor(int(18 + r * 44), int(20 + r * 8), int(22 - r * 8))
+            bdr = QColor("#F87171" if r > 0.55 else "#FBBF24" if r > 0.25 else "#33373C")
+            return top, bot, bdr, True
+        # Dark FluxMine obsidian -> emerald -> glowing lime border
+        top = QColor(int(22 + r * 18), int(24 + r * 30), int(26 + r * 8))
+        bot = QColor(int(16 + r * 12), int(18 + r * 22), int(20 + r * 4))
+        bdr = QColor("#C2FF3D" if r > 0.55 else "#55DB8A" if r > 0.22 else "#33373C")
+        return top, bot, bdr, True
+
     if mode == "performance":
         top = QColor(int(244 - r * 86), int(236 - r * 172), int(228 - r * 175))
         bot = QColor(int(228 - r * 92), int(214 - r * 168), int(202 - r * 165))
-        bdr = QColor("#7D2626" if r > 0.5 else "#9E8775")
+        bdr = QColor("#B91C1C" if r > 0.5 else "#D97706")
         return top, bot, bdr, r > 0.48
 
-    # Exact Fluxicon Disco frequency stops (silver-gray -> slate blue -> teal -> Prussian blue)
-    if r < 0.25:
-        t = r / 0.25
-        top = QColor(int(241 - t * 43), int(241 - t * 29), int(244 - t * 16))
-        bot = QColor(int(220 - t * 50), int(222 - t * 32), int(228 - t * 14))
-        bdr = QColor("#989EA6" if t < 0.5 else "#7D93AC")
-        return top, bot, bdr, False
-    if r < 0.60:
-        t = (r - 0.25) / 0.35
-        top = QColor(int(198 - t * 145), int(212 - t * 88), int(228 - t * 44))
-        bot = QColor(int(170 - t * 135), int(190 - t * 86), int(214 - t * 54))
-        bdr = QColor("#5B7898" if t < 0.4 else "#1A5988")
-        return top, bot, bdr, t > 0.45
-    t = (r - 0.60) / 0.40
-    top = QColor(int(53 - t * 44), int(124 - t * 47), int(184 - t * 62))
-    bot = QColor(int(35 - t * 30), int(104 - t * 48), int(160 - t * 69))
-    bdr = QColor("#063556")
-    return top, bot, bdr, True
+    top = QColor(int(250 - r * 210), int(252 - r * 120), int(250 - r * 160))
+    bot = QColor(int(240 - r * 210), int(245 - r * 120), int(242 - r * 160))
+    bdr = QColor("#059669" if r > 0.3 else "#CBD5E1")
+    return top, bot, bdr, r > 0.48
 
 
 class ProcessMapPage(QWidget):
@@ -780,6 +800,12 @@ class ProcessMapPage(QWidget):
         root.addLayout(body, 1)
 
     # ------------------------------------------------------------ public API
+    def refresh_theme(self) -> None:
+        self.view.viewport().update()
+        self.legend_widget.update()
+        if self._map_data is not None:
+            self._render_graph()
+
     def set_event_data(self, event_df: pd.DataFrame | None) -> None:
         self.event_df = event_df
         self._map_data = None

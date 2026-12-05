@@ -1,24 +1,25 @@
-"""Fluxicon Disco-inspired Column Configuration & Universal Data Mapping page.
+"""Fluxicon Disco Column Configuration & Universal Data Mapping page (FluxMine Dark/Light).
 
-Reproduces Disco's interactive column mapping screen:
-- Top steel-blue gradient ribbon showing the active column name, 'column is used'
-  badge, and vector-icon role buttons (Exclude, Case, Activity, Timestamp,
-  Resource / Person, Lifecycle, Other).
-- Interactive data preview table where clicking any column header or cell
-  highlights the entire column in Disco Royal Blue (#2B5B9E) with white text.
-- Bottom bar with File encoding, Delimiter, Use quotes, Timestamp format,
-  validation indicator, and 'Apply & Load Workspace' action.
+Preserves the classic Fluxicon Disco interactive column mapping UX:
+- Top chevron banner ribbon showing the active column name, 'column is used' /
+  'column excluded' pill, and custom-painted Disco vector-icon role buttons
+  (Exclude, Case, Activity, Timestamp, Resource, Lifecycle, Other) styled in
+  FluxMine obsidian & electric-lime / emerald palette.
+- Interactive data preview table highlighting the selected column cleanly.
+- Clean bottom bar with Choose File, Auto-Detect, Encoding, Delimiter,
+  Use quotes, Timestamp pattern, and spacious 'Start Import →' button.
+- Process Mining cardinality rules (Case ID == 1, Activity >= 1, Timestamp >= 1)
+  are validated silently behind the scenes; ``FluxErrorModal`` pops up only
+  when a rule is violated on import.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QBrush,
     QColor,
     QFont,
     QFontMetrics,
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QTableView,
@@ -45,6 +47,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.flux_components import FluxErrorModal, get_theme_palette
 from utils.tabular_importer import (
     ROLE_ACTIVITY,
     ROLE_CASE,
@@ -59,13 +62,13 @@ from utils.tabular_importer import (
 )
 
 ROLE_HEADER_BADGES: dict[str, str] = {
-    ROLE_CASE: "🏷",
-    ROLE_ACTIVITY: "✉",
-    ROLE_TIMESTAMP: "🕒",
-    ROLE_RESOURCE: "👥",
-    ROLE_LIFECYCLE: "🔄",
-    ROLE_OTHER: "💬",
-    ROLE_IGNORE: "✖",
+    ROLE_CASE: "ID",
+    ROLE_ACTIVITY: "ACT",
+    ROLE_TIMESTAMP: "TS",
+    ROLE_RESOURCE: "RES",
+    ROLE_LIFECYCLE: "LC",
+    ROLE_OTHER: "*",
+    ROLE_IGNORE: "✕",
 }
 
 ROLE_DISPLAY_NAMES: dict[str, str] = {
@@ -88,7 +91,7 @@ DELIMITER_CHOICES: list[tuple[str, str]] = [
 
 
 class _DiscoRoleButton(QPushButton):
-    """Custom-painted Fluxicon Disco role icon button on the blue top banner."""
+    """Custom-painted Fluxicon Disco role icon button styled in FluxMine dark/green."""
 
     def __init__(
         self,
@@ -109,47 +112,57 @@ class _DiscoRoleButton(QPushButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0)
+        pal = get_theme_palette()
 
         checked = self.isChecked()
         hovered = self.underMouse()
 
         if checked:
-            bg = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            bg.setColorAt(0.0, QColor("#3E70A3"))
-            bg.setColorAt(1.0, QColor("#2D5A88"))
-            painter.setPen(QPen(QColor("#234970"), 1.3))
-            painter.setBrush(bg)
-            painter.drawRoundedRect(rect, 7.0, 7.0)
+            painter.setPen(QPen(QColor(pal["accent"]), 1.4))
+            painter.setBrush(QColor(pal["accent"]))
+            painter.drawRoundedRect(rect, 9.0, 9.0)
         elif hovered:
-            painter.setPen(QPen(QColor(255, 255, 255, 95), 1.0))
-            painter.setBrush(QColor(255, 255, 255, 38))
-            painter.drawRoundedRect(rect, 7.0, 7.0)
+            painter.setPen(QPen(QColor(pal["border_strong"]), 1.0))
+            painter.setBrush(QColor(pal["surface_hi"]))
+            painter.drawRoundedRect(rect, 9.0, 9.0)
+        else:
+            painter.setPen(QPen(QColor(pal["border"]), 1.0))
+            painter.setBrush(QColor(pal["surface_alt"]))
+            painter.drawRoundedRect(rect, 9.0, 9.0)
 
         cx = rect.center().x()
         cy = rect.top() + 24.0
-        fg = QColor("#FFFFFF") if checked else QColor(255, 255, 255, 235)
+        fg = QColor(pal["accent_text"]) if checked else QColor(pal["text_secondary"])
+        cutout = QColor(pal["accent"]) if checked else QColor(pal["surface_alt"])
 
-        self._draw_icon(painter, cx, cy, fg)
+        self._draw_icon(painter, cx, cy, fg, cutout)
 
         font = QFont("Segoe UI", 8, QFont.Weight.Bold if checked else QFont.Weight.DemiBold)
         painter.setFont(font)
-        painter.setPen(QColor("#FFFFFF") if checked else QColor("#EEF5FC"))
+        painter.setPen(QColor(pal["accent_text"]) if checked else QColor(pal["text_muted"]))
         painter.drawText(
             QRectF(rect.left(), rect.bottom() - 20.0, rect.width(), 18.0),
             int(Qt.AlignmentFlag.AlignCenter),
             self._caption,
         )
 
-    def _draw_icon(self, painter: QPainter, cx: float, cy: float, fg: QColor) -> None:
+    def _draw_icon(
+        self,
+        painter: QPainter,
+        cx: float,
+        cy: float,
+        fg: QColor,
+        cutout: QColor,
+    ) -> None:
         painter.save()
         if self.role_key == ROLE_IGNORE:
-            pen = QPen(fg, 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            pen = QPen(fg, 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
-            painter.drawLine(QPointF(cx - 9, cy - 9), QPointF(cx + 9, cy + 9))
-            painter.drawLine(QPointF(cx + 9, cy - 9), QPointF(cx - 9, cy + 9))
+            painter.drawLine(QPointF(cx - 8.5, cy - 8.5), QPointF(cx + 8.5, cy + 8.5))
+            painter.drawLine(QPointF(cx + 8.5, cy - 8.5), QPointF(cx - 8.5, cy + 8.5))
 
         elif self.role_key == ROLE_CASE:
-            # Tag silhouette with ID hole
+            # Tag silhouette with ID hole (Disco Case icon)
             painter.translate(cx, cy)
             painter.rotate(-35)
             tag = QPainterPath()
@@ -162,45 +175,43 @@ class _DiscoRoleButton(QPushButton):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(fg)
             painter.drawPath(tag)
-            painter.setBrush(QColor("#4D7CAE"))
+            painter.setBrush(cutout)
             painter.drawEllipse(QPointF(6.5, 0), 2.3, 2.3)
             f = QFont("Segoe UI", 6, QFont.Weight.Bold)
             painter.setFont(f)
-            painter.setPen(QColor("#366494"))
+            painter.setPen(cutout)
             painter.drawText(QRectF(-10, -7, 14, 14), int(Qt.AlignmentFlag.AlignCenter), "ID")
 
         elif self.role_key == ROLE_ACTIVITY:
-            # Envelope icon (Disco's Activity symbol)
+            # Envelope icon (Disco Activity icon)
             env = QRectF(cx - 13, cy - 9, 26, 18)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(fg)
             painter.drawRoundedRect(env, 2.5, 2.5)
-            painter.setPen(QPen(QColor("#4C7CAE"), 1.8))
+            painter.setPen(QPen(cutout, 1.8))
             painter.drawLine(QPointF(env.left() + 1, env.top() + 1), QPointF(cx, cy + 2))
             painter.drawLine(QPointF(env.right() - 1, env.top() + 1), QPointF(cx, cy + 2))
 
         elif self.role_key == ROLE_TIMESTAMP:
-            # Clock icon
+            # Clock icon (Disco Timestamp icon)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(fg)
             painter.drawEllipse(QPointF(cx, cy), 12.0, 12.0)
-            painter.setPen(QPen(QColor("#4272A4"), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(cutout, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             painter.drawLine(QPointF(cx, cy), QPointF(cx, cy - 7.0))
             painter.drawLine(QPointF(cx, cy), QPointF(cx + 5.5, cy + 2.5))
 
         elif self.role_key == ROLE_RESOURCE:
-            # Two people silhouettes (Person / Resource)
+            # Two people silhouettes (Disco Resource icon)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(fg)
-            # Left person
             painter.drawEllipse(QPointF(cx - 5.5, cy - 7.5), 4.0, 4.0)
             painter.drawRoundedRect(QRectF(cx - 10.5, cy - 2.0, 10.0, 12.0), 3.0, 3.0)
-            # Right person
             painter.drawEllipse(QPointF(cx + 6.0, cy - 6.5), 3.6, 3.6)
             painter.drawRoundedRect(QRectF(cx + 1.5, cy - 1.5, 9.0, 11.5), 3.0, 3.0)
 
         elif self.role_key == ROLE_LIFECYCLE:
-            # Circular transition arrows
+            # Circular transition arrows (Lifecycle icon)
             pen = QPen(fg, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -217,7 +228,7 @@ class _DiscoRoleButton(QPushButton):
             )
 
         else:
-            # Speech bubble with asterisk (Other attribute)
+            # Speech bubble with asterisk (Disco Other Attribute icon)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(fg)
             painter.drawEllipse(QPointF(cx, cy - 1.5), 12.5, 10.0)
@@ -227,7 +238,7 @@ class _DiscoRoleButton(QPushButton):
             painter.drawPolygon(tail)
             f = QFont("Segoe UI", 12, QFont.Weight.Bold)
             painter.setFont(f)
-            painter.setPen(QColor("#4373A5"))
+            painter.setPen(cutout)
             painter.drawText(
                 QRectF(cx - 10, cy - 9, 20, 18),
                 int(Qt.AlignmentFlag.AlignCenter),
@@ -237,7 +248,7 @@ class _DiscoRoleButton(QPushButton):
 
 
 class _DiscoBannerFrame(QFrame):
-    """Paints the signature Fluxicon Disco steel-blue column header ribbon."""
+    """Signature Fluxicon Disco chevron column banner themed in FluxMine obsidian & green."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -254,15 +265,13 @@ class _DiscoBannerFrame(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect())
+        pal = get_theme_palette()
 
-        # Steel-blue horizontal gradient background
         bg = QLinearGradient(rect.topLeft(), rect.topRight())
-        bg.setColorAt(0.0, QColor("#5A89BC"))
-        bg.setColorAt(0.5, QColor("#7CA3CE"))
-        bg.setColorAt(1.0, QColor("#A6C2E1"))
+        bg.setColorAt(0.0, QColor(pal["surface"]))
+        bg.setColorAt(1.0, QColor(pal["sidebar"]))
         painter.fillRect(rect, bg)
 
-        # Left chevron arrow ribbon (matching Disco screenshot!)
         chev_w = 240.0
         h = rect.height()
         ribbon = QPolygonF(
@@ -274,22 +283,18 @@ class _DiscoBannerFrame(QFrame):
                 QPointF(0.0, h),
             ]
         )
-        rib_grad = QLinearGradient(0, 0, chev_w, 0)
-        rib_grad.setColorAt(0.0, QColor("#4A79AC"))
-        rib_grad.setColorAt(1.0, QColor("#5888BC"))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(rib_grad)
+        painter.setBrush(QColor(pal["surface_hi"]))
         painter.drawPolygon(ribbon)
 
-        # Crisp white chevron separator line
-        painter.setPen(QPen(QColor(255, 255, 255, 190), 1.6))
+        # Crisp green chevron divider matching FluxMine palette
+        painter.setPen(QPen(QColor(pal["accent"]), 1.8))
         painter.drawLine(QPointF(chev_w - 28.0, 0.0), QPointF(chev_w, h / 2.0))
         painter.drawLine(QPointF(chev_w, h / 2.0), QPointF(chev_w - 28.0, h))
 
-        # Selected column title inside left ribbon
-        title_font = QFont("Segoe UI", 13, QFont.Weight.Bold)
+        title_font = QFont("Segoe UI", 12, QFont.Weight.Bold)
         painter.setFont(title_font)
-        painter.setPen(QColor("#FFFFFF"))
+        painter.setPen(QColor(pal["text"]))
         fm = QFontMetrics(title_font)
         elided = fm.elidedText(self._col_name, Qt.TextElideMode.ElideRight, int(chev_w - 48))
         painter.drawText(
@@ -298,61 +303,47 @@ class _DiscoBannerFrame(QFrame):
             elided,
         )
 
-        # Status pill ('✔ column is used' or '✖ column is excluded')
         used = self._role != ROLE_IGNORE
-        pill_rect = QRectF(18.0, 49.0, 148.0, 24.0)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#39689A") if used else QColor("#7A4545"))
+        pill_font = QFont("Segoe UI", 8, QFont.Weight.DemiBold)
+        role_txt = (
+            f"column is used ({ROLE_DISPLAY_NAMES.get(self._role, '')})"
+            if used
+            else "column is excluded"
+        )
+        fm_p = QFontMetrics(pill_font)
+        pill_w = max(132.0, min(chev_w - 42.0, float(fm_p.horizontalAdvance(role_txt) + 34)))
+        pill_rect = QRectF(18.0, 49.0, pill_w, 24.0)
+
+        pill_bg = QColor(pal["emerald_soft"]) if used else QColor(pal["danger_soft"])
+        pill_fg = QColor(pal["emerald"]) if used else QColor(pal["danger"])
+        painter.setPen(QPen(pill_fg, 1.0))
+        painter.setBrush(pill_bg)
         painter.drawRoundedRect(pill_rect, 11.0, 11.0)
 
-        # White circle check/cross icon
-        painter.setBrush(QColor("#FFFFFF"))
-        painter.drawEllipse(QPointF(pill_rect.left() + 12.0, pill_rect.center().y()), 7.0, 7.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(pill_fg)
+        painter.drawEllipse(QPointF(pill_rect.left() + 12.0, pill_rect.center().y()), 6.5, 6.5)
         icon_font = QFont("Segoe UI", 7, QFont.Weight.Bold)
         painter.setFont(icon_font)
-        painter.setPen(QColor("#39689A") if used else QColor("#7A4545"))
+        painter.setPen(QColor(pal["accent_text"]))
         painter.drawText(
-            QRectF(pill_rect.left() + 5.0, pill_rect.top() + 5.0, 14.0, 14.0),
-            int(Qt.AlignmentFlag.AlignCenter),
-            "✓" if used else "✕",
-        )
-
-        pill_font = QFont("Segoe UI", 8, QFont.Weight.DemiBold)
-        painter.setFont(pill_font)
-        painter.setPen(QColor("#F0F6FC"))
-        role_txt = f"column is used ({ROLE_DISPLAY_NAMES.get(self._role, '')})" if used else "column is excluded"
-        fm_p = QFontMetrics(pill_font)
-        pill_w = max(136.0, min(chev_w - 42.0, float(fm_p.horizontalAdvance(role_txt) + 34)))
-        pill_rect.setWidth(pill_w)
-        # Re-draw pill background to fit role label cleanly
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#39689A") if used else QColor("#7A4545"))
-        painter.drawRoundedRect(pill_rect, 11.0, 11.0)
-        painter.setBrush(QColor("#FFFFFF"))
-        painter.drawEllipse(QPointF(pill_rect.left() + 12.0, pill_rect.center().y()), 7.0, 7.0)
-        painter.setFont(icon_font)
-        painter.setPen(QColor("#39689A") if used else QColor("#7A4545"))
-        painter.drawText(
-            QRectF(pill_rect.left() + 5.0, pill_rect.top() + 5.0, 14.0, 14.0),
+            QRectF(pill_rect.left() + 5.5, pill_rect.top() + 5.0, 13.0, 14.0),
             int(Qt.AlignmentFlag.AlignCenter),
             "✓" if used else "✕",
         )
         painter.setFont(pill_font)
-        painter.setPen(QColor("#FFFFFF"))
+        painter.setPen(pill_fg)
         painter.drawText(
             QRectF(pill_rect.left() + 24.0, pill_rect.top(), pill_rect.width() - 28.0, pill_rect.height()),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             fm_p.elidedText(role_txt, Qt.TextElideMode.ElideRight, int(pill_rect.width() - 28)),
         )
 
-        # Bottom border
-        painter.setPen(QPen(QColor("#436A94"), 1.0))
+        painter.setPen(QPen(QColor(pal["border"]), 1.0))
         painter.drawLine(rect.bottomLeft(), rect.bottomRight())
 
 
 class _ColumnPreviewTableModel(QAbstractTableModel):
-    """Preview model highlighting the active column in Disco Royal Blue (#2B5B9E)."""
-
     MAX_PREVIEW_ROWS = 250
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -411,8 +402,7 @@ class _ColumnPreviewTableModel(QAbstractTableModel):
         return ""
 
     def column_role(self, col_idx: int) -> str:
-        name = self.column_name(col_idx)
-        return self._roles.get(name, ROLE_OTHER)
+        return self._roles.get(self.column_name(col_idx), ROLE_OTHER)
 
     def roles(self) -> dict[str, str]:
         return dict(self._roles)
@@ -433,16 +423,13 @@ class _ColumnPreviewTableModel(QAbstractTableModel):
             if role == Qt.ItemDataRole.DisplayRole:
                 return str(section + 1)
             return None
-
         if not (0 <= section < self._df.shape[1]):
             return None
-
         col_name = str(self._df.columns[section])
         col_role = self._roles.get(col_name, ROLE_OTHER)
-        badge = ROLE_HEADER_BADGES.get(col_role, "💬")
-
+        badge = ROLE_HEADER_BADGES.get(col_role, "*")
         if role == Qt.ItemDataRole.DisplayRole:
-            return f"{badge}  {col_name}"
+            return f"[{badge}]  {col_name}"
         if role == Qt.ItemDataRole.ToolTipRole:
             return f"Column: {col_name}\nAssigned Role: {ROLE_DISPLAY_NAMES.get(col_role, col_role)}"
         return None
@@ -450,7 +437,6 @@ class _ColumnPreviewTableModel(QAbstractTableModel):
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         if not index.isValid():
             return None
-
         if role == Qt.ItemDataRole.DisplayRole:
             val = self._df.iat[index.row(), index.column()]
             if pd.isna(val):
@@ -458,13 +444,10 @@ class _ColumnPreviewTableModel(QAbstractTableModel):
             if isinstance(val, pd.Timestamp):
                 return val.strftime("%Y-%m-%d %H:%M:%S")
             return str(val)
-
         return None
 
 
 class _DiscoColumnHeaderView(QHeaderView):
-    """Custom horizontal header painting the active column header blue with white text."""
-
     def __init__(
         self,
         model: _ColumnPreviewTableModel,
@@ -475,7 +458,7 @@ class _DiscoColumnHeaderView(QHeaderView):
         self.setSectionsClickable(True)
         self.setHighlightSections(False)
         self.setStretchLastSection(True)
-        self.setMinimumHeight(28)
+        self.setMinimumHeight(32)
 
     def paintSection(
         self,
@@ -485,35 +468,24 @@ class _DiscoColumnHeaderView(QHeaderView):
     ) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-
+        pal = get_theme_palette()
         is_active = logicalIndex == self._preview_model.active_column_index()
         col_role = self._preview_model.column_role(logicalIndex)
 
         if is_active:
-            grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            grad.setColorAt(0.0, QColor("#295FA6"))
-            grad.setColorAt(1.0, QColor("#1D467D"))
-            painter.fillRect(rect, grad)
-            painter.setPen(QColor("#163661"))
-            painter.drawLine(rect.topRight(), rect.bottomRight())
-            painter.drawLine(rect.bottomLeft(), rect.bottomRight())
-            fg = QColor("#FFFFFF")
+            painter.fillRect(rect, QColor(pal["accent"]))
+            fg = QColor(pal["accent_text"])
         else:
-            grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            grad.setColorAt(0.0, QColor("#F8F9FA"))
-            grad.setColorAt(1.0, QColor("#E2E5E9"))
-            painter.fillRect(rect, grad)
-            painter.setPen(QColor("#C6CBD1"))
-            painter.drawLine(rect.topRight(), rect.bottomRight())
-            painter.setPen(QColor("#B6BCC4"))
-            painter.drawLine(rect.bottomLeft(), rect.bottomRight())
-            fg = QColor("#8D959E") if col_role == ROLE_IGNORE else QColor("#24292E")
+            painter.fillRect(rect, QColor(pal["surface_alt"]))
+            fg = QColor(pal["text_subtle"]) if col_role == ROLE_IGNORE else QColor(pal["text_secondary"])
+
+        painter.setPen(QColor(pal["border"]))
+        painter.drawLine(rect.topRight(), rect.bottomRight())
+        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
 
         text = str(
             self._preview_model.headerData(
-                logicalIndex,
-                Qt.Orientation.Horizontal,
-                Qt.ItemDataRole.DisplayRole,
+                logicalIndex, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
             )
             or ""
         )
@@ -531,8 +503,6 @@ class _DiscoColumnHeaderView(QHeaderView):
 
 
 class _DiscoColumnCellDelegate(QStyledItemDelegate):
-    """Paints cells directly so global QSS never hides active-column blue/white styling."""
-
     def __init__(
         self,
         model: _ColumnPreviewTableModel,
@@ -551,25 +521,22 @@ class _DiscoColumnCellDelegate(QStyledItemDelegate):
         rect = option.rect
         row = index.row()
         col = index.column()
-
+        pal = get_theme_palette()
         is_active = col == self._preview_model.active_column_index()
         col_role = self._preview_model.column_role(col)
 
         if is_active:
-            bg = QColor("#2B5EA3") if row % 2 == 0 else QColor("#255392")
-            fg = QColor("#FFFFFF")
-            grid_pen = QColor("#1F477E")
+            bg = QColor(pal["accent_soft"]) if row % 2 == 0 else QColor(pal["surface_hi"])
+            fg = QColor(pal["accent"]) if pal["name"] == "dark" else QColor(pal["text"])
         elif col_role == ROLE_IGNORE:
-            bg = QColor("#F2F4F7") if row % 2 == 0 else QColor("#ECEFF3")
-            fg = QColor("#929AA3")
-            grid_pen = QColor("#E2E6EB")
+            bg = QColor(pal["inset"])
+            fg = QColor(pal["text_subtle"])
         else:
-            bg = QColor("#FFFFFF") if row % 2 == 0 else QColor("#F5F8FC")
-            fg = QColor("#1E2226")
-            grid_pen = QColor("#E8ECF1")
+            bg = QColor(pal["surface"]) if row % 2 == 0 else QColor(pal["surface_alt"])
+            fg = QColor(pal["text"])
 
         painter.fillRect(rect, bg)
-        painter.setPen(grid_pen)
+        painter.setPen(QColor(pal["border"]))
         painter.drawLine(rect.topRight(), rect.bottomRight())
         painter.drawLine(rect.bottomLeft(), rect.bottomRight())
 
@@ -590,12 +557,11 @@ class _DiscoColumnCellDelegate(QStyledItemDelegate):
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                 fm.elidedText(text, Qt.TextElideMode.ElideRight, max(16, text_rect.width())),
             )
-
         painter.restore()
 
 
 class ColumnMappingPage(QWidget):
-    """Interactive Fluxicon Disco Column Mapping & Import Configuration page."""
+    """Interactive Fluxicon Disco Column Mapping page in FluxMine dark/green theme."""
 
     mapping_applied = Signal(object, dict, str, str)  # raw_df, role_map, ts_fmt, source_path
     reload_csv_requested = Signal(str, str, str, bool)  # path, encoding, delimiter, use_quotes
@@ -606,7 +572,6 @@ class ColumnMappingPage(QWidget):
         self._raw_df: pd.DataFrame | None = None
         self._source_path: str = ""
         self._is_csv_source = False
-
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -614,7 +579,7 @@ class ColumnMappingPage(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # 1. Top Steel-Blue Disco Ribbon with Role Icon Buttons
+        # 1. Top Fluxicon Disco Ribbon with Vector Role Icon Buttons (themed Dark/Green!)
         self.banner = _DiscoBannerFrame(self)
         banner_layout = QHBoxLayout(self.banner)
         banner_layout.setContentsMargins(258, 10, 18, 10)
@@ -642,17 +607,16 @@ class ColumnMappingPage(QWidget):
 
         banner_layout.addStretch(1)
 
-        # Quick helper hint on right side of blue banner
-        lbl_hint = QLabel(
+        self.lbl_hint = QLabel(
             "Click any column below to select it,\nthen choose its role icon on this bar."
         )
-        lbl_hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        lbl_hint.setStyleSheet("color: #1F3F63; font-size: 11px; font-weight: 600;")
-        banner_layout.addWidget(lbl_hint)
+        self.lbl_hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_hint.setObjectName("pageSubtitle")
+        banner_layout.addWidget(self.lbl_hint)
 
         root.addWidget(self.banner)
 
-        # 2. Center Preview Table (with full-column Disco blue highlight)
+        # 2. Center Data Preview Table
         self.model = _ColumnPreviewTableModel(self)
         self.table = QTableView(self)
         self.table.setModel(self.model)
@@ -665,44 +629,48 @@ class ColumnMappingPage(QWidget):
         self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(True)
-        self.table.verticalHeader().setDefaultSectionSize(24)
-        self.table.verticalHeader().setStyleSheet(
-            "QHeaderView::section { background: #EAEEF2; color: #555D65; "
-            "border-right: 1px solid #C8CDD3; border-bottom: 1px solid #DCDFE4; "
-            "padding: 2px 6px; font-size: 10px; }"
-        )
+        self.table.verticalHeader().setDefaultSectionSize(26)
         self.header_view.sectionClicked.connect(self._select_column)
         self.table.clicked.connect(lambda idx: self._select_column(idx.column()))
         root.addWidget(self.table, 1)
 
-        # 3. Bottom Disco Import Configuration Bar (matching screenshot!)
+        # 3. Clean Bottom Import Bar (NO noisy inline validation text — validated via FluxErrorModal!)
         bot_bar = QFrame(self)
         bot_bar.setObjectName("discoSubBar")
+        bot_bar.setFixedHeight(56)
         bot_layout = QHBoxLayout(bot_bar)
-        bot_layout.setContentsMargins(14, 7, 14, 7)
+        bot_layout.setContentsMargins(16, 8, 16, 8)
         bot_layout.setSpacing(10)
 
-        self.btn_open_other = QPushButton("Choose Data File…")
+        self.btn_open_other = QPushButton("Choose File…")
         self.btn_open_other.setObjectName("toolbarBtn")
+        self.btn_open_other.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_other.clicked.connect(self.open_file_requested.emit)
         bot_layout.addWidget(self.btn_open_other)
 
-        self.btn_autodetect = QPushButton("Auto-Detect Roles")
+        self.btn_autodetect = QPushButton("Auto-Detect")
         self.btn_autodetect.setObjectName("toolbarBtn")
         self.btn_autodetect.setEnabled(False)
+        self.btn_autodetect.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_autodetect.clicked.connect(self._reset_auto_roles)
         bot_layout.addWidget(self.btn_autodetect)
 
-        bot_layout.addWidget(QLabel("File encoding:"))
+        lbl_enc = QLabel("Encoding:")
+        lbl_enc.setObjectName("pageSubtitle")
+        bot_layout.addWidget(lbl_enc)
         self.combo_encoding = QComboBox()
         self.combo_encoding.addItems(["UTF-8", "UTF-8-SIG", "ISO-8859-1", "CP1252"])
+        self.combo_encoding.setFixedWidth(104)
         self.combo_encoding.currentIndexChanged.connect(self._on_csv_option_changed)
         bot_layout.addWidget(self.combo_encoding)
 
-        bot_layout.addWidget(QLabel("Delimiter:"))
+        lbl_del = QLabel("Delimiter:")
+        lbl_del.setObjectName("pageSubtitle")
+        bot_layout.addWidget(lbl_del)
         self.combo_delimiter = QComboBox()
         for label_txt, _sep in DELIMITER_CHOICES:
             self.combo_delimiter.addItem(label_txt)
+        self.combo_delimiter.setFixedWidth(114)
         self.combo_delimiter.currentIndexChanged.connect(self._on_csv_option_changed)
         bot_layout.addWidget(self.combo_delimiter)
 
@@ -711,20 +679,22 @@ class ColumnMappingPage(QWidget):
         self.chk_quotes.toggled.connect(self._on_csv_option_changed)
         bot_layout.addWidget(self.chk_quotes)
 
-        bot_layout.addWidget(QLabel("Timestamp pattern:"))
+        lbl_pat = QLabel("Timestamp:")
+        lbl_pat.setObjectName("pageSubtitle")
+        bot_layout.addWidget(lbl_pat)
         self.combo_ts_format = QComboBox()
         self.combo_ts_format.addItems(list(TIMESTAMP_FORMATS.keys()))
+        self.combo_ts_format.setMinimumWidth(140)
         bot_layout.addWidget(self.combo_ts_format)
 
         bot_layout.addStretch(1)
 
-        self.lbl_validation = QLabel("Load a CSV, Excel, XML/XMX, JSON, or XES file to configure columns.")
-        self.lbl_validation.setStyleSheet("font-weight: 600; color: #4A525A;")
-        bot_layout.addWidget(self.lbl_validation)
-
-        self.btn_apply = QPushButton("Start Import / Apply Mapping  ▸")
+        self.btn_apply = QPushButton("Start Import  →")
         self.btn_apply.setObjectName("primaryActionBtn")
         self.btn_apply.setEnabled(False)
+        self.btn_apply.setMinimumHeight(34)
+        self.btn_apply.setMinimumWidth(142)
+        self.btn_apply.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_apply.clicked.connect(self._on_apply_clicked)
         bot_layout.addWidget(self.btn_apply)
@@ -740,7 +710,6 @@ class ColumnMappingPage(QWidget):
         source_path: str = "",
         initial_roles: dict[str, str] | None = None,
     ) -> None:
-        """Load a DataFrame into the Disco column mapper for role configuration."""
         self._raw_df = df
         self._source_path = source_path
         self._is_csv_source = bool(source_path and is_csv_like_path(source_path))
@@ -751,7 +720,6 @@ class ColumnMappingPage(QWidget):
             self.banner.set_column_state("No column selected", ROLE_IGNORE)
             self.btn_autodetect.setEnabled(False)
             self.btn_apply.setEnabled(False)
-            self.lbl_validation.setText("No dataset loaded.")
             return
 
         sample_df = df.head(250)
@@ -759,18 +727,48 @@ class ColumnMappingPage(QWidget):
         self.model.set_preview(sample_df, roles, active_col=0)
         for c in range(self.model.columnCount()):
             col_name = self.model.column_name(c)
-            est_w = min(265, max(145, len(col_name) * 8 + 48))
+            est_w = min(265, max(145, len(col_name) * 8 + 56))
             self.table.setColumnWidth(c, est_w)
 
         self.btn_autodetect.setEnabled(True)
+        self.btn_apply.setEnabled(True)
         self._select_column(0)
-        self._update_validation_state()
+
+    def refresh_theme(self) -> None:
+        self.banner.update()
+        for btn in self._role_buttons.values():
+            btn.update()
+        self.header_view.viewport().update()
+        self.table.viewport().update()
 
     def current_csv_options(self) -> tuple[str, str, bool]:
         encoding = self.combo_encoding.currentText().lower()
         delim_idx = self.combo_delimiter.currentIndex()
-        delimiter = DELIMITER_CHOICES[delim_idx][1] if 0 <= delim_idx < len(DELIMITER_CHOICES) else "auto"
+        delimiter = (
+            DELIMITER_CHOICES[delim_idx][1]
+            if 0 <= delim_idx < len(DELIMITER_CHOICES)
+            else "auto"
+        )
         return encoding, delimiter, self.chk_quotes.isChecked()
+
+    def validate_mapping_rules(self) -> list[str]:
+        """Validate Process Mining rules silently behind the scenes."""
+        roles = self.model.roles()
+        vals = list(roles.values())
+        case_cnt = vals.count(ROLE_CASE)
+        act_cnt = vals.count(ROLE_ACTIVITY)
+        ts_cnt = vals.count(ROLE_TIMESTAMP)
+
+        issues: list[str] = []
+        if case_cnt != 1:
+            issues.append(
+                f"Case ID must be assigned to exactly 1 column (currently {case_cnt})."
+            )
+        if act_cnt < 1:
+            issues.append("At least 1 column must be assigned as Activity.")
+        if ts_cnt < 1:
+            issues.append("At least 1 column must be assigned as Timestamp.")
+        return issues
 
     # ------------------------------------------------------------ internals
     def _set_csv_controls_enabled(self, enabled: bool) -> None:
@@ -796,7 +794,6 @@ class ColumnMappingPage(QWidget):
         col_idx = self.model.active_column_index()
         col_name = self.model.column_name(col_idx)
 
-        # Cardinality Rule 1: Exactly 1 Case ID column per event (demote previous Case column to Other)
         if role_key == ROLE_CASE:
             current_roles = self.model.roles()
             for other_idx in range(self.model.columnCount()):
@@ -809,7 +806,6 @@ class ColumnMappingPage(QWidget):
         self.header_view.viewport().update()
         self.table.viewport().update()
         self.banner.set_column_state(col_name, role_key)
-        self._update_validation_state()
 
     def _reset_auto_roles(self) -> None:
         if self._raw_df is None or self._raw_df.empty:
@@ -819,42 +815,6 @@ class ColumnMappingPage(QWidget):
         active = self.model.active_column_index()
         self.model.set_preview(sample_df, roles, active_col=active)
         self._select_column(active)
-        self._update_validation_state()
-
-    def _update_validation_state(self) -> None:
-        if self._raw_df is None or self._raw_df.empty:
-            self.btn_apply.setEnabled(False)
-            return
-
-        roles = self.model.roles()
-        vals = list(roles.values())
-        case_cnt = vals.count(ROLE_CASE)
-        act_cnt = vals.count(ROLE_ACTIVITY)
-        ts_cnt = vals.count(ROLE_TIMESTAMP)
-
-        issues = []
-        if case_cnt != 1:
-            issues.append(f"Case ID must be = 1 (currently {case_cnt})")
-        if act_cnt < 1:
-            issues.append("Activity must be ≥ 1")
-        if ts_cnt < 1:
-            issues.append("Timestamp must be ≥ 1")
-
-        if issues:
-            self.lbl_validation.setText("⚠ Cardinality rule: " + " · ".join(issues))
-            self.lbl_validation.setStyleSheet("font-weight: 700; color: #A64B00;")
-            self.btn_apply.setEnabled(False)
-        else:
-            ts_mode = (
-                "Start + Complete → Service & Waiting Time"
-                if ts_cnt >= 2
-                else "1 Timestamp → Waiting Time"
-            )
-            self.lbl_validation.setText(
-                f"✓ Valid (Case = 1 · Activity = {act_cnt} · Timestamp = {ts_cnt} [{ts_mode}])"
-            )
-            self.lbl_validation.setStyleSheet("font-weight: 700; color: #1E7038;")
-            self.btn_apply.setEnabled(True)
 
     def _on_csv_option_changed(self, *_args: Any) -> None:
         if not self._is_csv_source or not self._source_path:
@@ -864,6 +824,17 @@ class ColumnMappingPage(QWidget):
 
     def _on_apply_clicked(self) -> None:
         if self._raw_df is None or self._raw_df.empty:
+            return
+        issues = self.validate_mapping_rules()
+        if issues:
+            modal = FluxErrorModal(
+                "Invalid Column Mapping",
+                "Column assignments do not satisfy Process Mining event log rules. Please fix the following before importing:",
+                details=issues,
+                button_label="Fix Column Roles",
+                parent=self,
+            )
+            modal.exec()
             return
         roles = self.model.roles()
         ts_fmt = self.combo_ts_format.currentText()
