@@ -11,7 +11,7 @@ from typing import Any
 
 import pandas as pd
 
-from analysis.exercise_1115 import (
+from analysis.activity_rework import (
     CASE_COL,
     COMPLETE_LIFECYCLE,
     DENOMINATOR_NOTE,

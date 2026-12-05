@@ -13,8 +13,8 @@ from typing import Any
 import pandas as pd
 from PySide6.QtWidgets import QApplication, QWidget
 
-from analysis.exercise_1118 import analyze_exercise_1118
-from ui.pages.exercise_1115_page import BaseExercisePage
+from analysis.same_resource_rework import analyze_exercise_1118
+from ui.pages.activity_rework_page import BaseExercisePage
 
 
 class Exercise1118Page(BaseExercisePage):

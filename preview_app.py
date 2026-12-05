@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.pages.case_explorer_page import CaseExplorerPage
-from ui.pages.exercise_1122_page import Exercise1122Page
+from ui.pages.reaccepted_offers_page import Exercise1122Page
 
 
 class _LoadXesWorker(QThread):

@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from analysis.exercise_1115 import analyze_exercise_1115
+from analysis.activity_rework import analyze_exercise_1115
 
 EXPECTED_KEYS = {
     "exercise",

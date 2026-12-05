@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from analysis.exercise_1115 import analyze_exercise_1115
+from analysis.activity_rework import analyze_exercise_1115
 from ui.disco_widgets import (
     DiscoBarDelegate,
     DiscoDarkChart,
@@ -226,10 +226,10 @@ class BaseExercisePage(QWidget):
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
         self.title_label = QLabel(self._title_text)
-        self.title_label.setStyleSheet("font-size: 18px; font-weight: 700; color: #1E2226;")
+        self.title_label.setStyleSheet("font-size: 18px; font-weight: 700;")
         self.rule_label = QLabel(self._rule_text)
         self.rule_label.setWordWrap(True)
-        self.rule_label.setStyleSheet("color: #5E666E; font-size: 11px;")
+        self.rule_label.setStyleSheet("color: #8E9299; font-size: 11px;")
         title_col.addWidget(self.title_label)
         title_col.addWidget(self.rule_label)
         hdr.addLayout(title_col, 1)

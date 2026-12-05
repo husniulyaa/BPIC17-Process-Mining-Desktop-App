@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from analysis.exercise_1122 import analyze_exercise_1122
+from analysis.reaccepted_offers import analyze_exercise_1122
 from core.data_contract import (
     ACTIVITY_ATTRIBUTE,
     CASE_ID_ATTRIBUTE,
@@ -33,7 +33,7 @@ from utils.exporter import (
 try:
     from PySide6.QtWidgets import QApplication
     from ui.pages.case_explorer_page import CaseExplorerPage
-    from ui.pages.exercise_1122_page import Exercise1122Page
+    from ui.pages.reaccepted_offers_page import Exercise1122Page
 except ImportError:
     QApplication = None
     CaseExplorerPage = None
@@ -488,6 +488,12 @@ class GuiPageSmokeTests(unittest.TestCase):
         explorer.set_event_data(None)
         self.assertFalse(explorer.select_case("MISSING"))
 
+        p1122.close()
+        explorer.close()
+        p1122.deleteLater()
+        explorer.deleteLater()
+        QApplication.processEvents()
+
     def test_disco_main_window_columns_dialog_and_process_map(self) -> None:
         from ui.loading_dialog import DiscoLoadingDialog
         from ui.main_window import MainWindow, _demo_df
@@ -524,8 +530,14 @@ class GuiPageSmokeTests(unittest.TestCase):
         dlg.finish()
 
         win.set_event_data(df, path="(Unit Test Sample)")
-        self.assertEqual(len(win.pages), 8)
+        self.assertEqual(len(win.pages), 7)
+        self.assertIsNotNone(win.petri_net_page)
+        self.assertIsNotNone(win.filters_page)
         win.close()
+        col_page.close()
+        win.deleteLater()
+        col_page.deleteLater()
+        QApplication.processEvents()
 
 
 if __name__ == "__main__":

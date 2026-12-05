@@ -1,258 +1,239 @@
-# Disco - Lite *(by Kelompok 7)*
-**BPIC17 Process Mining Desktop Application**
+# FluxMine · Disco - Lite *(by Kelompok 7)*
+**Universal Process Mining Desktop Application (Python · PySide6 · PM4Py · Pandas)**
 
-**Disco - Lite** adalah aplikasi desktop berbasis Python (**PySide6**, **PM4Py**, dan **Pandas**) yang dirancang dengan tampilan dan pengalaman kerja menyerupai **Fluxicon Disco** untuk mengeksplorasi, memvisualisasikan, dan menganalisis data *event log* proses bisnis — khususnya dataset **BPI Challenge 2017 (BPIC17)** (proses pengajuan pinjaman/*loan application*) maupun berbagai file data tabular lainnya.
+**FluxMine (Disco - Lite)** adalah aplikasi desktop *Process Mining* bersifat **umum (general-purpose)** yang dapat digunakan pada **dataset event log apa saja** — mulai dari data klinis rumah sakit (**Sepsis Cases**), data pengajuan pinjaman (**BPI Challenge 2017**), hingga data operasional perusahaan dalam format **XES / XES.GZ, CSV, Excel (`.xlsx`/`.xls`), JSON, XML/XMX, dan Parquet**.
 
-Aplikasi ini dibuat agar **siapa pun (termasuk pengguna awam)** dapat:
-1. Membuka file event log standar (`.xes` / `.xes.gz`) maupun file tabel biasa (`.csv`, `.xlsx`, `.xls`, `.xml`, `.xmx`, `.json`, `.parquet`).
-2. Mengatur kolom mana yang berperan sebagai **ID Kasus (*Case ID*)**, **Aktivitas (*Activity*)**, **Waktu (*Timestamp*)**, dan **Petugas (*Resource / Person*)** secara visual.
-3. Melihat **Peta Alur Proses (*Process Map*)** otomatis dari awal hingga akhir.
-4. Menjalankan berbagai analisis *process mining* (durasi siklus, status tawaran, pemeriksaan *fraud* berulang, hingga tawaran yang dibatalkan lalu diterima kembali).
-5. Menelusuri riwayat kejadian (*timeline*) setiap kasus langkah demi langkah dan mengekspor hasilnya ke **CSV** (siap dibuka di Microsoft Excel).
+Aplikasi ini dirancang agar **pengguna awam sekali pun** dapat langsung menginstal, membuka data, menyaring kasus, menemukan model **Process Map** & **Petri Net** (*Alpha Miner* & *Inductive Miner*), mengevaluasi kualitas model, serta mengekspor hasilnya ke **PNG, SVG, dan CSV** tanpa perlu menulis satu baris kode pun.
 
 ---
 
-## 1. Peta Perubahan Lokasi Fitur & Pembagian Tugas Tim
+## 1. Fitur Utama Aplikasi
 
-Pada versi terbaru **Disco - Lite**, penamaan menu tidak lagi menggunakan nomor soal buku teks (`11.7`, `11.15`, `11.18`, `11.22`), melainkan menggunakan **nama fitur *process mining* yang deskriptif**. Seluruh modul perhitungan (`core/` dan `analysis/`) yang dikerjakan masing-masing anggota tim **tetap utuh 100%** dan bekerja di balik layar.
+| Menu di Sidebar | Fungsi Utama |
+|---|---|
+| **Dataset Dropdown** *(kiri atas)* | Membuka file event log (`.xes`, `.xes.gz`, `.csv`, `.xlsx`, `.json`, `.xml`, `.parquet`), masuk ke *Column Mapping*, atau memuat *Sample Process Log* instan. |
+| **Process Map** | Menampilkan peta alur proses (*Directly-Follows Graph*) interaktif dengan slider persentase **Activities & Paths**, mode **Frequency / Performance**, zoom, dan pan. |
+| **Petri Net** | Menjalankan **Alpha Miner** (default) dan **Inductive Miner** (`noise_threshold=0.0` hingga `1.0`), memvisualisasikan *Place*, *Transition*, *Silent Transition (`τ`)*, *Arc*, *Initial/Final Marking*, perbandingan 2 algoritma, evaluasi **Soundness (WOFLAN)**, **Fitness, Precision, Generalization, Simplicity**, serta ekspor **PNG, SVG, dan CSV**. |
+| **Statistics** | Dashboard statistik dinamis untuk **semua atribut** pada dataset yang dimuat: panel *Event Attributes*, 4 kartu KPI, grafik batang + kurva Pareto kumulatif, *Resource Breakdown Donut Chart*, dan tabel aktivitas (*All / First in case / Last in case*) lengkap dengan *Export report CSV*. |
+| **Cases & Variants** | Menelusuri kelompok pola alur (*Variants*) dan riwayat setiap kasus secara kronologis dalam tampilan **Graph** maupun **Table** lengkap dengan atribut mentah tiap event. |
+| **Filters** | Filter log proses bergaya *Fluxicon Disco* yang bekerja untuk dataset apa saja: **Performance** (durasi kasus + histogram), **Endpoints** (aktivitas awal/akhir), **Activity Rework** (aktivitas berulang `≥ N×`), **Same-Resource Rework** (petugas sama mengerjakan aktivitas `≥ N×`), **Follower (`A → B`)** (mis. *Cancelled → Accepted* atau *ER Triage → Release A*), dan **Variation** (Top `K%` varian). |
+| **Import Dataset** | Antarmuka pemetaan kolom interaktif bergaya *Disco* (ikon *Exclude, Case, Activity, Timestamp, Resource, Lifecycle, Other*) bertema gelap-hijau dengan validasi aturan Process Mining otomatis di belakang layar (memunculkan modal error yang jelas bila kolom wajib belum terpenuhi). |
+| **Settings** | Ganti tema **Dark Mode / Light Mode**, atur algoritma & orientasi Petri Net default, atur **Soundness Check Timeout** (bebas isi detik atau `0` untuk *No limit*), konfigurasi format tanggal/delimiter CSV, serta pemantauan & reset memori sesi (*Clear Cache & Reset Workspace*). |
 
-### 1.1 Tabel Pemetaan Fitur Lama ke Lokasi Baru di `Disco - Lite`
-
-| Kode / Fitur Awal | Nama di Versi Lama | Lokasi Sekarang di UI `Disco - Lite` | Apa yang Dilakukan Fitur Ini? | Penanggung Jawab | File Logika Inti (*Backend*) | File Tampilan (*UI*) |
-|---|---|---|---|---|---|---|
-| **F01** — Import & Validasi XES | Tombol *Import XES* | Tombol **`Open Data…`** (kiri atas) + Pop-up Loading | Membaca file `.xes` / `.xes.gz`, memvalidasi kolom wajib XES, dan menormalkan waktu ke UTC | **Nabila Kayla Rafa** (`24060124120022`) | `core/dataset_loader.py`, `core/data_contract.py` | `ui/main_window.py`, `ui/loading_dialog.py` |
-| **F02** — Dataset Overview | Tab `Overview` | Tab **`Statistics`** (beserta sidebar kiri: *Overview*, *Activity*, *Resource*, *Lifecycle transition*) | Menampilkan total event, total kasus, jumlah aktivitas & petugas, rentang waktu, rata-rata/median durasi kasus, grafik distribusi, serta tabel frekuensi | **Nabila Kayla Rafa** (`24060124120022`) | `ui/pages/overview_page.py` (`calculate_case_durations`) | `ui/pages/overview_page.py` |
-| **F03** — Exercise 11.7 (A–E) | Tab `Exercise 11.7` + Dropdown `11.7 A–E` | Tab **`Outcomes & Cycle Time`** (pilih subsoal lewat daftar *Outcome cohorts* di panel kiri) | Menghitung total kasus, rata-rata *cycle time*, kasus sukses (`O_Accepted`), ditolak (`O_Refused`), dan berakhir batal (`O_Cancelled`) | **Ovilia Suci Ramadhani** (`24060124120040`) | `analysis/exercise_117.py` | `ui/pages/exercise_117_page.py` |
-| **F04** — Exercise 11.15 | Tab `Exercise 11.15` | Tab **`Fraud Rework`** *(Repeated Fraud Assessment)* | Mencari kasus yang mengalami aktivitas `W_Assess Potential Fraud` berstatus `complete` **minimal 2 kali** | **Mohammad Sulthon Ariefin** (`24060124130104`) | `analysis/exercise_1115.py` | `ui/pages/exercise_1115_page.py` |
-| **F05** — Exercise 11.18 | Tab `Exercise 11.18` | Tab **`Same-Officer Fraud`** *(Same-Officer Fraud Rework)* | Mencari kasus pada syarat F04 yang dikerjakan minimal 2 kali oleh **petugas (`org:resource`) yang sama** | **Mohammad Sulthon Ariefin** (`24060124130104`) | `analysis/exercise_1118.py` | `ui/pages/exercise_1118_page.py` |
-| **F06** — Exercise 11.22 | Tab `Exercise 11.22` | Tab **`Cancelled → Accepted`** *(Re-Accepted Cancelled Offers)* | Mencari kasus yang memiliki event `O_Cancelled` lalu pada waktu lebih akhir memiliki event `O_Accepted` dalam kasus yang sama | **Farras Hilmy Zaidan** (`24060124120003`) | `analysis/exercise_1122.py` | `ui/pages/exercise_1122_page.py` |
-| **F07** — Case Explorer & CSV Export | Tab `Case Explorer` | Tab **`Cases`** (kolom *Variants* + *Cases*, mode **`Graph \| Table`**, inspector atribut) & tombol **`Export CSV`** di setiap halaman | Menelusuri urutan aktivitas langkah demi langkah per kasus, mengelompokkan varian alur proses, dan menyimpan tabel/hasil ke CSV | **Farras Hilmy Zaidan** (`24060124120003`) | `utils/case_timeline.py`, `utils/exporter.py` | `ui/pages/case_explorer_page.py` |
-| **Integrasi Utama** | *Main Window & Shared State* | Kerangka **`Disco - Lite`** (Header, 8 Tab Navigasi, Footer Aksi, & *Task Load-Balancer*) | Mengelola navigasi antar-halaman, pembagian data bersama (`event_df`), lompatan klik kasus ke tab `Cases`, serta antrean *background thread* agar tidak *freeze* | **Husni Ulyaa Khanifah** (`24060124120021`) & Tim | `main.py`, `ui/task_scheduler.py` | `ui/main_window.py`, `ui/disco_widgets.py` |
-| **Ekstensi Baru** — Pemetaan Kolom & Multi-Format | *(Belum ada di versi awal)* | Tab **`Columns`** + Tombol **`Configure Columns`** di footer bawah | Membuka file `.csv`, `.xlsx`, `.xls`, `.xml`, `.xmx`, `.mxml`, `.json`, `.parquet` dan mengatur kolom *Case*, *Activity*, *Timestamp*, *Resource/Person*, *Lifecycle*, atau *Exclude* | Pengembangan Tim (**Kelompok 7**) | `utils/tabular_importer.py` | `ui/pages/column_mapping_page.py` |
-| **Ekstensi Baru** — Peta Alur Proses | *(Belum ada di versi awal)* | Tab **`Map`** *(Directly-Follows Process Map)* | Menggambar diagram alur aktivitas otomatis dengan pengaturan slider *Activities %*, *Paths %*, mode *Frequency* / *Performance*, dan *Zoom* | Pengembangan Tim (**Kelompok 7**) | `ui/pages/process_map_page.py` (`compute_process_map_data`) | `ui/pages/process_map_page.py` |
-
-### 1.2 Rincian Lokasi Subsoal Exercise 11.7 (A sampai E)
-Untuk memeriksa jawaban subsoal **11.7 A–E** (bagian Ovilia), buka tab **`Outcomes & Cycle Time`**, lalu klik pilihan pada daftar **`Outcome cohorts`** di sebelah kiri:
-
-| Kode Soal Awal | Nama Menu di Sidebar Kiri (`Outcome cohorts`) | Penjelasan Kriteria |
-|---|---|---|
-| **11.7 A** | **All Active Cases** | Menghitung jumlah seluruh kasus (*case ID* unik) di dalam dataset aktif. |
-| **11.7 B** | **Overall Cycle Time** | Menghitung rata-rata durasi siklus (*timestamp* event terakhir dikurangi event pertama, dalam hari) untuk seluruh kasus. |
-| **11.7 C** | **Accepted Offers** | Menampilkan kasus unik yang mengandung minimal satu aktivitas `O_Accepted` beserta rata-rata durasinya. |
-| **11.7 D** | **Refused Offers** | Menampilkan kasus unik yang mengandung minimal satu aktivitas `O_Refused` beserta rata-rata durasinya. |
-| **11.7 E** | **Ended in Cancellation** | Menampilkan kasus unik yang **aktivitas paling terakhirnya** pada urutan waktu adalah `O_Cancelled`. |
+> **Optimasi Laptop Menengah (Intel Core i5 Gen 10 / RAM 8 GB):**
+> Aplikasi dilengkapi *CPU/RAM Guard* otomatis (`OMP/OpenBLAS` dibatasi agar tidak membuat laptop *hang*), antrean *background task* berprioritas rendah, proyeksi 3 kolom inti saat *discovery*, serta proses terisolasi untuk pengujian *Soundness WOFLAN*.
 
 ---
 
-## 2. Persiapan & Cara Menjalankan Program (Panduan untuk Pemula / Orang Awam)
+## 2. Panduan Instalasi & Cara Menjalankan *(Untuk Orang Awam / Pemula)*
 
-Anda tidak perlu mengerti pemrograman untuk menjalankan aplikasi ini. Cukup ikuti langkah-langkah berurutan di bawah ini.
+Anda **tidak perlu mengerti pemrograman** untuk menjalankan aplikasi ini. Ikuti 4 langkah mudah berikut secara berurutan:
 
 ### Langkah 1 — Pastikan Python Sudah Terpasang
-1. Buka aplikasi **PowerShell** (di Windows: tekan tombol `Windows`, ketik `PowerShell`, lalu tekan `Enter`) atau **Terminal** (di macOS/Linux).
+1. Buka **PowerShell** (Windows: tekan tombol `Windows`, ketik `PowerShell`, tekan `Enter`) atau **Terminal** (macOS/Linux).
 2. Ketik perintah berikut lalu tekan `Enter`:
    ```powershell
    python --version
    ```
-3. Jika muncul tulisan seperti `Python 3.11.x`, `Python 3.12.x`, atau `Python 3.13.x`, berarti Python sudah siap.
-   - *Jika belum terpasang:* unduh installer gratis dari [https://www.python.org/downloads/](https://www.python.org/downloads/). **PENTING:** Saat menginstal di Windows, wajib centang kotak **"Add python.exe to PATH"** di bagian bawah sebelum klik *Install Now*.
+3. Jika muncul versi seperti `Python 3.11.x`, `Python 3.12.x`, atau `Python 3.13.x`, berarti Python sudah siap.
+   - **Jika belum terpasang:** unduh gratis di [https://www.python.org/downloads/](https://www.python.org/downloads/).
+   - **PENTING (Windows):** Saat instalasi, **wajib centang kotak `"Add python.exe to PATH"`** di bagian bawah sebelum menekan *Install Now*.
 
-### Langkah 2 — Unduh Kode Aplikasi Ini
-Pilih **salah satu** cara berikut:
-- **Cara A (Tanpa Git — Paling Mudah untuk Awam):**
-  1. Buka halaman GitHub repository ini di browser, klik tombol hijau **`<> Code`**, lalu pilih **`Download ZIP`**.
-  2. Ekstrak (*Extract All*) file ZIP tersebut ke folder pilihan Anda (misalnya di `Documents` atau `D:\`).
-  3. Buka folder hasil ekstrak tersebut, klik kanan di area kosong, lalu pilih **"Open in Terminal"** (atau buka PowerShell lalu ketik `cd "lokasi\folder\BPIC17-Process-Mining-Desktop-App"`).
-- **Cara B (Menggunakan Git):**
+### Langkah 2 — Unduh Folder Proyek Ini
+Pilih salah satu cara berikut:
+- **Cara A — Paling Mudah (Download ZIP, Tanpa Git):**
+  1. Buka halaman GitHub repository ini di browser.
+  2. Klik tombol hijau **`<> Code`** → pilih **`Download ZIP`**.
+  3. Ekstrak (*Extract All*) file ZIP ke folder pilihan Anda (misalnya `D:\FluxMine` atau `Documents`).
+  4. Masuk ke folder hasil ekstrak, klik kanan di ruang kosong → pilih **"Open in Terminal"** (atau buka PowerShell lalu ketik `cd "lokasi\folder\BPIC17-Process-Mining-Desktop-App"`).
+- **Cara B — Menggunakan Git:**
   ```powershell
   git clone https://github.com/husniulyaa/BPIC17-Process-Mining-Desktop-App.git
   cd BPIC17-Process-Mining-Desktop-App
   ```
 
-### Langkah 3 — Buat Ruang Kerja Virtual & Pasang Paket Pendukung *(Cukup Sekali Saja)*
-Salin dan jalankan perintah berikut satu per satu di jendela PowerShell Anda:
+### Langkah 3 — Siapkan Environment & Install Library *(Cukup Dilakukan Sekali)*
+Jalankan perintah berikut di dalam folder proyek (pastikan internet aktif; proses pemasangan butuh ±1–3 menit):
 
-1. Membuat *virtual environment* bernama `.venv` (agar tidak mengganggu program lain di komputer Anda):
-   ```powershell
-   python -m venv .venv
-   ```
-   *(Jika perintah `python` tidak dikenali di Windows, ganti menjadi `py -m venv .venv`)*
+- **Windows (PowerShell):**
+  ```powershell
+  python -m venv .venv
+  .venv\Scripts\python.exe -m pip install --upgrade pip
+  .venv\Scripts\pip.exe install -r requirements.txt
+  ```
+  *(Jika `python` tidak dikenali di Windows, ganti `python` menjadi `py`.)*
 
-2. Mengaktifkan `.venv`:
-   - **Di Windows (PowerShell):**
-     ```powershell
-     Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-     .venv\Scripts\Activate.ps1
-     ```
-   - **Di macOS / Linux:**
-     ```bash
-     source .venv/bin/activate
-     ```
-   *(Tanda bahwa `.venv` sudah aktif adalah muncul tulisan `(.venv)` berwarna hijau di sebelah kiri baris ketik terminal Anda.)*
-
-3. Memasang seluruh komponen aplikasi (tunggu 1–3 menit hingga selesai; pastikan internet menyala):
-   ```powershell
-   python -m pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
+- **macOS / Linux:**
+  ```bash
+  python3 -m venv .venv
+  .venv/bin/python -m pip install --upgrade pip
+  .venv/bin/pip install -r requirements.txt
+  ```
 
 ### Langkah 4 — Jalankan Aplikasi!
+Setiap kali ingin membuka aplikasi, cukup jalankan salah satu perintah berikut di folder proyek:
 
-Setiap kali ingin membuka aplikasi, cukup jalankan perintah ini di folder proyek:
-
-- **Opsi 1 — Langsung Coba dengan Data Contoh Bawaan *(Tanpa perlu download dataset besar dulu)*:**
+- **Mode Demo Instan *(langsung terbuka dengan 160 kasus contoh tanpa perlu file dataset)*:**
   ```powershell
+  # Windows
   .venv\Scripts\python.exe main.py --demo
   ```
-  *(Di macOS/Linux: `.venv/bin/python main.py --demo`)*
+  ```bash
+  # macOS / Linux
+  .venv/bin/python main.py --demo
+  ```
 
-- **Opsi 2 — Buka Aplikasi Kosong untuk Memuat File Data Sendiri / Dataset BPIC17 Asli:**
+- **Mode Kosong *(untuk membuka file `.xes`, `.xes.gz`, `.csv`, atau `.xlsx` milik Anda sendiri)*:**
   ```powershell
+  # Windows
   .venv\Scripts\python.exe main.py
   ```
-  *(Di macOS/Linux: `.venv/bin/python main.py`)*
+  ```bash
+  # macOS / Linux
+  .venv/bin/python main.py
+  ```
 
 ---
 
-## 3. Cara Mendapatkan Dataset Asli BPIC 2017 *(Opsional)*
+## 3. Panduan Singkat Memakai Aplikasi
 
-Jika Anda ingin menguji menggunakan dataset asli **BPI Challenge 2017** (~1,2 juta kejadian, 31.509 pengajuan pinjaman):
-1. Buka tautan resmi 4TU.ResearchData: [https://doi.org/10.4121/uuid:3926db30-f712-4394-aebc-75976070e91f](https://doi.org/10.4121/uuid:3926db30-f712-4394-aebc-75976070e91f)
-2. Unduh file **`BPI Challenge 2017.xes.gz`** (jika terbungkus `.zip`, ekstrak dulu `.zip`-nya hingga terlihat file `.xes.gz` atau `.xes`).
-3. Anda **tidak wajib** mengekstrak `.xes.gz` secara manual — tombol **`Open Data…`** di aplikasi **Disco - Lite** dapat langsung membuka file `.xes.gz` maupun `.xes`!
-
-### Dataset Sepsis dan aturan validasi
-
-Dataset Sepsis dapat dibuka melalui **`Open Data…`** dari `data/Sepsis Cases - Event Log.xes` apabila file tersebut tersedia secara lokal. Dataset tidak disertakan atau dilacak oleh Git. Loader juga menerima `.xes.gz` langsung; arsip dibuka di direktori sementara dan file sumber tidak diubah.
-
-XES dan XES.GZ menggunakan kontrak yang sama: `case:concept:name`, `concept:name`, dan `time:timestamp` wajib. Timestamp dinormalisasi ke UTC, event diurutkan stabil berdasarkan case dan waktu, dan seluruh atribut tambahan—termasuk `org:group` bila tersedia—dipertahankan. `org:resource` dan `lifecycle:transition` tidak diwajibkan. Event dengan Case ID/Activity kosong atau timestamp kosong/tidak valid menyebabkan import gagal dengan jumlah nilai invalid; loader tidak membuang event tersebut diam-diam.
-
-Overview menghitung statistik dari DataFrame aktif. **Attributes** adalah jumlah kolom DataFrame hasil normalisasi, termasuk `case:concept:name`; atribut klinis/event tambahan tetap dihitung dan dipertahankan.
+1. **Membuka Dataset Anda (`.xes`, `.xes.gz`, `.csv`, `.xlsx`, `.json`, `.xml`)**
+   - Klik kartu **DATASET** di pojok kiri atas sidebar → pilih **`Open Event Log / CSV / XES…`**.
+   - File **`.xes` / `.xes.gz`** (seperti *Sepsis Cases* atau *BPIC 2017*) otomatis dibaca, divalidasi, dinormalisasi timestamp-nya ke UTC, dan langsung siap dianalisis.
+   - File tabel (**`.csv` / `.xlsx` / `.json`**) otomatis membuka halaman **Import Dataset**: klik kolom yang ingin diatur, pilih ikon perannya (*Case, Activity, Timestamp, Resource, Lifecycle, Other, Exclude*), lalu klik **`Start Import →`**. Jika syarat dasar (*tepat 1 Case ID, minimal 1 Activity, minimal 1 Timestamp*) belum terpenuhi, modal error akan muncul menjelaskan kolom mana yang perlu diperbaiki.
+2. **Menyaring Data dengan `Filters`**
+   - Klik menu **`Filters`** di sidebar kiri → tekan **`+ Add Filter…`** (atau klik salah satu kartu rekomendasi di *Smart Filter Suggestions*).
+   - Anda bisa menyusun kombinasi filter: *Performance (Duration)*, *Endpoints*, *Activity Rework*, *Same-Resource Rework*, *Follower (`A → B`)*, dan *Variation (Top K%)*.
+   - Klik **`Apply Filter →`** agar seluruh halaman (*Process Map*, *Petri Net*, *Statistics*, *Cases & Variants*) langsung memakai hasil filter.
+3. **Menemukan & Mengevaluasi Model di `Petri Net`**
+   - Pilih algoritma (**Inductive Miner** dengan default `noise_threshold = 0.00` atau **Alpha Miner**) di panel kanan `01 Discovery algorithm`.
+   - Klik **`Generate Petri Net`** untuk satu algoritma atau **`Compare Alpha vs Inductive`** untuk membandingkan keduanya sekaligus pada dataset dan urutan event yang identik.
+   - Gunakan toolbar bawah untuk ganti orientasi (**Horizontal / Vertical**), **Zoom**, **Fit**, dan tombol **`Export PNG`** / **`Export SVG`** / **`Export CSV`** untuk menyimpan gambar & ringkasan evaluasi.
+4. **Mengatur Tema & Batas Waktu Soundness di `Settings`**
+   - Buka menu **`Settings`**:
+     - `01 Appearance & Theme`: ganti **Dark Mode** atau **Light Mode** secara instan.
+     - `02 Process Mining Engine`: ubah algoritma default, orientasi, *noise threshold*, dan **`Soundness Check Timeout`** (default `45 sec`; naikkan ke `120–300 sec` atau ketik `0` untuk *No limit* jika ingin pengujian WOFLAN berjalan sampai selesai penuh pada Petri net kompleks).
+     - `04 Performance & Session Memory`: pantau pemakaian RAM sesi dan bersihkan memori lewat **`Clear Cache & Reset Workspace`**.
 
 ---
 
-## 4. Panduan Menggunakan Fitur di Dalam Aplikasi
+## 4. Kontrak Data & Dataset Pengujian
 
-Setelah jendela **Disco - Lite** terbuka:
+Aplikasi mendukung dataset umum apa pun selama memenuhi 3 atribut inti:
+- `case:concept:name` (*Case ID*) — wajib tepat 1 kolom, tidak boleh kosong.
+- `concept:name` (*Activity*) — wajib minimal 1 kolom, tidak boleh kosong.
+- `time:timestamp` (*Timestamp*) — wajib minimal 1 kolom dengan format waktu valid (dinormalisasi ke UTC).
 
-1. **Membuka Data (`Open Data…` atau `Sample Log` di pojok kiri atas)**
-   - Klik **`Sample Log`** bila ingin langsung mencoba seluruh fitur dengan 160 kasus simulasi instan.
-   - Klik **`Open Data…`** untuk memilih file Anda sendiri. Format yang didukung:
-     - Event log standar: **`.xes`**, **`.xes.gz`**
-     - Tabel & spreadsheet: **`.csv`**, **`.tsv`**, **`.txt`**, **`.xlsx`**, **`.xlsm`**, **`.xls`**
-     - Dokumen terstruktur: **`.xml`**, **`.xmx`**, **`.mxml`**, **`.json`**, **`.jsonl`**, **`.parquet`**
-   - Sebuah **jendela pop-up loading** akan muncul menampilkan tahapan pembacaan dan penghitung waktu berjalan.
+Atribut opsional seperti `org:resource`, `lifecycle:transition`, `org:group`, maupun atribut klinis/bisnis tambahan (misalnya pada dataset **Sepsis Cases**) dipertahankan secara penuh dan otomatis muncul di halaman **Statistics → Attributes** serta **Cases & Variants**.
 
-2. **Mengatur Peran Kolom di Tab `Columns` *(Khusus CSV/Excel/XML atau jika ingin mengubah atribut)***
-   - Bila Anda membuka file tabel (misal `.csv` atau `.xlsx`), aplikasi otomatis membuka tab **`Columns`**.
-   - **Klik kolom mana saja** pada tabel (kolom aktif akan disorot **biru tua dengan teks putih**), lalu klik ikon peran di bar biru atas:
-     - **Exclude (`✖`)**: Abaikan kolom ini.
-     - **Case (`🏷`)**: Gunakan sebagai nomor identitas kasus (*Case ID*) — **wajib tepat 1 kolom**.
-     - **Activity (`✉`)**: Gunakan sebagai nama aktivitas/kegiatan — **wajib minimal 1 kolom**.
-     - **Timestamp (`🕒`)**: Gunakan sebagai waktu kejadian — **wajib minimal 1 kolom** (bila dipilih **2 kolom**, misalnya *Start Timestamp* & *Complete Timestamp*, aplikasi otomatis menghitung **Service Time / Durasi Pengerjaan** sekaligus **Waiting Time / Waktu Tunggu** serta **Active Time %**!).
-     - **Resource (`👥`)**: Gunakan sebagai nama petugas/pelaksana (*Person / Resource*).
-     - **Lifecycle (`🔄`)**: Gunakan sebagai status siklus aktivitas (misal `start`, `complete`).
-     - **Other (`💬`)**: Simpan sebagai atribut tambahan.
-   - **Aturan Kardinalitas Event Log Process Mining yang Ditegakkan Otomatis:**
-     1. **Tepat 1 Case ID (*Exactly One Case*):** Setiap kejadian wajib merujuk pada tepat 1 kasus (`Case = 1`). Memilih 0 atau >1 kolom *Case* tidak diizinkan (non-OCPM), dan baris tanpa *Case ID* (*orphan event*) otomatis dibuang agar tidak merusak alur proses.
-     2. **Minimal 1 Activity (*At Least One Activity*):** Setiap kejadian dan setiap kasus wajib memiliki minimal 1 aktivitas (`Activity ≥ 1`).
-     3. **Minimal 1 Timestamp (*At Least One Timestamp*):** Setiap kejadian wajib memiliki minimal 1 waktu kejadian valid (`Timestamp ≥ 1`) untuk mengurutkan jejak proses secara kronologis, atau 2 waktu (*Start* & *Complete*) untuk memisahkan waktu pengerjaan (*service time*) dari waktu tunggu (*waiting time*).
-   - Untuk file CSV, Anda juga dapat menyesuaikan **File encoding**, **Delimiter** (koma, titik koma, tab), **Use quotes**, dan **Timestamp pattern** di bar bawah.
-   - Setelah muncul tanda hijau **`✓ Valid`**, klik tombol biru **`Start Import / Apply Mapping ▸`** di kanan bawah.
-
-3. **Menjelajahi Peta Alur Proses di Tab `Map`**
-   - Geser slider vertikal **`Activities`** (kanan) untuk menyaring persentase aktivitas yang paling sering muncul.
-   - Geser slider vertikal **`Paths`** dari `0%` (hanya jalur utama yang rapi) ke atas untuk memunculkan jalur transisi tambahan.
-   - Ganti mode **`Frequency`** (jumlah kejadian/kasus) atau **`Performance`** (rata-rata/total durasi waktu tunggu antar-aktivitas).
-   - Gunakan roda *mouse* (*scroll*) atau slider **`Zoom`** di kiri atas untuk memperbesar/memperkecil peta, dan tahan klik kiri untuk menggeser kanvas.
-
-4. **Melihat Ringkasan & Grafik di Tab `Statistics`**
-   - Pilih kategori di panel kiri (*Overview*, *Activity*, *Resource*, *Lifecycle transition*) dan pilih jenis grafik di tombol kapsul sebelah kiri grafik hitam (*Events over time*, *Events per case*, *Case duration*, *Activity frequency*).
-
-5. **Memeriksa Hasil Analisis Kasus**
-   - Buka tab **`Outcomes & Cycle Time`**, **`Fraud Rework`**, **`Same-Officer Fraud`**, atau **`Cancelled → Accepted`**.
-   - Gunakan kotak **`Search case ID...`** untuk mencari nomor kasus tertentu, klik header kolom untuk mengurutkan angka terbesar/terkecil, dan klik **`Open in Cases`** (atau klik dua kali baris kasus) untuk langsung melompat melihat detail alur kasus tersebut.
-
-6. **Menelusuri Detail Kasus di Tab `Cases` & Mengekspor ke CSV**
-   - Di tab **`Cases`**, pilih kelompok pola alur pada kolom **`Variants`**, lalu klik nomor kasus pada kolom **`Cases`**.
-   - Gunakan tombol **`Graph | Table`** di tengah untuk berpindah antara tampilan **diagram kartu berurutan lengkap dengan selisih waktu** (`Graph`) atau **tabel detail** (`Table`). Klik langkah mana pun untuk membaca seluruh atribut aslinya di kotak bawah.
-   - Klik tombol **`Export CSV`** (tersedia di setiap halaman analisis maupun di pojok kanan bawah footer) untuk menyimpan hasil analisis atau riwayat kasus ke file `.csv`.
+> **Sumber Dataset Publik untuk Pengujian:**
+> - **Sepsis Cases Event Log (4TU):** [https://doi.org/10.4121/uuid:915d2bfb-7e84-49ad-a286-dc35f063a460](https://doi.org/10.4121/uuid:915d2bfb-7e84-49ad-a286-dc35f063a460)
+> - **BPI Challenge 2017 (4TU):** [https://doi.org/10.4121/uuid:3926db30-f712-4394-aebc-75976070e91f](https://doi.org/10.4121/uuid:3926db30-f712-4394-aebc-75976070e91f)
+> *(File `.xes.gz` dapat dibuka langsung tanpa perlu diekstrak manual.)*
 
 ---
 
 ## 5. Struktur Folder Proyek
 
+Seluruh nama file disusun secara deskriptif agar mudah dipahami oleh pengembang maupun pembaca dokumentasi:
+
 ```text
 BPIC17-Process-Mining-Desktop-App/
-├── main.py                              # Titik masuk utama untuk menjalankan aplikasi
-├── requirements.txt                     # Daftar library Python yang dibutuhkan
-├── README.md                            # Dokumentasi & panduan pengguna ini
-├── TEAM_BASELINE.md                     # Kesepakatan arsitektur & kontrak data tim
+├── main.py                                  # Titik masuk utama aplikasi + CPU load-balancing guard
+├── requirements.txt                         # Daftar dependensi Python (PySide6, PM4Py, Pandas, dll.)
+├── README.md                                # Panduan pengguna & dokumentasi proyek
+├── TEAM_BASELINE.md                         # Kesepakatan arsitektur & kontrak data tim
 │
-├── core/                                # Validasi kontrak XES & pembaca file .xes (PM4Py)
-│   ├── data_contract.py
-│   └── dataset_loader.py
+├── core/                                    # Pembaca event log & kontrak validasi data
+│   ├── data_contract.py                     # Validasi kolom wajib/opsional & parsing timestamp UTC
+│   └── dataset_loader.py                    # Loader .xes dan .xes.gz berbasis PM4Py
 │
-├── analysis/                            # Modul algoritma analisis murni (bebas kode GUI)
-│   ├── exercise_117.py                  # Logika Outcomes & Cycle Time (11.7 A–E)
-│   ├── exercise_1115.py                 # Logika Repeated Fraud Assessment (11.15)
-│   ├── exercise_1118.py                 # Logika Same-Officer Fraud Rework (11.18)
-│   └── exercise_1122.py                 # Logika Re-Accepted Cancelled Offers (11.22)
+├── analysis/                                # Modul algoritma Process Mining murni (tanpa kode GUI)
+│   ├── alpha_miner.py                       # Discovery Petri Net menggunakan Alpha Miner (F09)
+│   ├── inductive_miner.py                   # Discovery Petri Net menggunakan Inductive Miner (F10)
+│   ├── model_evaluation.py                  # Evaluasi Soundness (WOFLAN) & 4 metrik kualitas (F12)
+│   ├── outcomes_and_cycle_time.py           # Analisis cohort outcome & durasi siklus kasus
+│   ├── activity_rework.py                   # Analisis aktivitas yang berulang dalam kasus
+│   ├── same_resource_rework.py              # Analisis pengulangan aktivitas oleh resource yang sama
+│   └── reaccepted_offers.py                 # Analisis pola urutan event pembatalan -> penerimaan
 │
-├── ui/                                  # Antarmuka desktop PySide6 bergaya Fluxicon Disco
-│   ├── main_window.py                   # Jendela utama Disco - Lite (by Kelompok 7)
-│   ├── disco_widgets.py                 # Komponen tema, grafik gelap, KPI, & diagram trace
-│   ├── loading_dialog.py                # Pop-up modal loading beranimasi
-│   ├── task_scheduler.py                # Antrean load-balancer pencegah freeze data besar
+├── ui/                                      # Antarmuka desktop PySide6 (tema FluxMine Dark/Light)
+│   ├── main_window.py                       # Kerangka utama: sidebar, header, navigasi, & filter state
+│   ├── flux_components.py                   # Tema QSS Dark/Light, ikon SVG, modal error, & 4 komponen reusable
+│   ├── disco_widgets.py                     # Widget tabel, grafik, & tampilan trace kasus
+│   ├── loading_dialog.py                    # Modal progress pembacaan file & pemetaan kolom
+│   ├── tahap2_adapters.py                   # Adapter integrasi GUI <-> modul discovery & evaluasi
+│   ├── task_scheduler.py                    # Scheduler background thread (LIFO LowPriority, anti-freeze)
 │   └── pages/
-│       ├── column_mapping_page.py       # Tab Columns (pemetaan kolom interaktif)
-│       ├── process_map_page.py          # Tab Map (peta proses hirarki Sugiyama)
-│       ├── overview_page.py             # Tab Statistics
-│       ├── exercise_117_page.py         # Tab Outcomes & Cycle Time
-│       ├── exercise_1115_page.py        # Tab Fraud Rework
-│       ├── exercise_1118_page.py        # Tab Same-Officer Fraud
-│       ├── exercise_1122_page.py        # Tab Cancelled → Accepted
-│       └── case_explorer_page.py        # Tab Cases (Variants + Graph/Table Inspector)
+│       ├── process_map_page.py              # Halaman Process Map (Directly-Follows Graph)
+│       ├── petri_net_page.py                # Halaman Petri Net Discovery, Visualisasi, & Evaluasi (F11)
+│       ├── overview_page.py                 # Halaman Statistics & Analytics universal (F02)
+│       ├── case_explorer_page.py            # Halaman Cases & Variants inspector (F07)
+│       ├── filters_page.py                  # Halaman Universal Log Filters bergaya Disco
+│       ├── column_mapping_page.py           # Halaman Import Dataset & pemetaan kolom
+│       ├── settings_page.py                 # Halaman Settings (Tema, Engine, Timeout, Locale, Memory)
+│       ├── outcomes_cycle_time_page.py      # Halaman modul Outcomes & Cycle Time (standalone/legacy)
+│       ├── activity_rework_page.py          # Halaman modul Activity Rework (standalone/legacy)
+│       ├── same_resource_rework_page.py     # Halaman modul Same-Resource Rework (standalone/legacy)
+│       └── reaccepted_offers_page.py        # Halaman modul Re-Accepted Offers (standalone/legacy)
 │
-├── utils/                               # Utilitas pengolahan timeline, multi-importer, & CSV
-│   ├── case_timeline.py
-│   ├── exporter.py
-│   └── tabular_importer.py
+├── utils/                                   # Utilitas pendukung
+│   ├── petri_net_layout.py                  # Mesin tata letak Petri Net (Horizontal LR & Vertical TB)
+│   ├── petri_net_exporter.py                # Ekspor scene Petri Net ke PNG (Hi-DPI) & SVG vektor
+│   ├── tabular_importer.py                  # Importer multi-format (CSV, Excel, JSON, XML, Parquet)
+│   ├── case_timeline.py                     # Penyusun timeline event & agregasi varian kasus
+│   └── exporter.py                          # Ekspor data analisis & evaluasi ke CSV
 │
-├── tests/                               # Rangkaian pengujian otomatis (Pytest / Unittest)
-└── data/                                # Folder lokal dataset (gitignored)
+└── tests/                                   # Pengujian otomatis lengkap (108 unit & GUI tests)
+    ├── test_dataset_loader.py
+    ├── test_alpha_miner.py
+    ├── test_inductive_miner.py
+    ├── test_model_evaluation.py
+    ├── test_petri_net_gui_and_export.py
+    ├── test_overview_page.py
+    ├── test_case_explorer_and_exporter.py
+    ├── test_outcomes_and_cycle_time.py
+    ├── test_activity_rework.py
+    ├── test_same_resource_rework.py
+    └── test_reaccepted_offers.py
 ```
 
 ---
 
-## 6. Menjalankan Pengujian Otomatis *(Untuk Pengembang / Dosen Penguji)*
+## 6. Menjalankan Pengujian Otomatis *(Pytest)*
 
-Untuk memastikan seluruh modul analisis, *importer* multi-format, *exporter* CSV, dan komponen UI berjalan akurat tanpa regresi:
+Untuk memverifikasi seluruh modul backend, algoritma mining, evaluasi, ekspor, dan komponen GUI secara otomatis:
 
 ```powershell
-.venv\Scripts\python.exe -m pytest -v
+# Windows (PowerShell)
+$env:QT_QPA_PLATFORM="offscreen"; .venv\Scripts\python.exe -m pytest -v
+```
+
+```bash
+# macOS / Linux
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -v
 ```
 
 ---
 
 ## 7. Solusi Kendala Umum (*Troubleshooting*)
 
-| Kendala yang Muncul | Penyebab & Solusi Mudah |
+| Kendala | Penyebab & Cara Mengatasi |
 |---|---|
-| Error `running scripts is disabled on this system` saat mengaktifkan `.venv` di PowerShell | Jalankan `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` terlebih dahulu, atau langsung jalankan aplikasi dengan `.venv\Scripts\python.exe main.py` tanpa perlu `Activate.ps1`. |
-| Muncul `ModuleNotFoundError: No module named 'PySide6'` (atau `pm4py` / `openpyxl`) | Paket belum terpasang di Python yang sedang dipakai. Jalankan `.venv\Scripts\pip.exe install -r requirements.txt`, lalu buka aplikasi memakai `.venv\Scripts\python.exe main.py`. |
-| Tombol **`Start Import / Apply Mapping ▸`** di tab `Columns` masih abu-abu (tidak bisa diklik) | Pastikan minimal sudah ada **1 kolom `Case`**, **1 kolom `Activity`**, dan **1 kolom `Timestamp`** yang dipilih pada bar biru atas (cek keterangan status di sebelah kiri tombol). |
-| Isi tabel CSV terlihat menyatu dalam satu kolom | Ubah pilihan **`Delimiter:`** di bagian bawah tab `Columns` (misalnya dari `Comma (,)` ke `Semicolon (;)` atau `Tab`). |
-| Memuat file `BPI Challenge 2017.xes` terasa memakan waktu 20–60 detik | Normal untuk pembacaan awal XML berukuran ~550 MB (1,2 juta baris). Tunggu hingga dialog pop-up loading selesai; setelah masuk ke aplikasi, perpindahan tab dan klik kasus sudah dioptimalkan dengan *load-balancer*. |
+| `python` tidak dikenali di PowerShell | Instal ulang Python dari python.org dengan mencentang **"Add python.exe to PATH"**, atau ganti perintah `python` menjadi `py`. |
+| `ModuleNotFoundError: No module named 'PySide6'` / `pm4py` | Paket belum terpasang di `.venv`. Jalankan `.venv\Scripts\pip.exe install -r requirements.txt` lalu buka aplikasi memakai `.venv\Scripts\python.exe main.py`. |
+| Muncul *Soundness: N/A (melewati batas waktu)* pada Petri net yang sangat kompleks | Buka menu **Settings → `02 Process Mining Engine`**, naikkan **`Soundness Check Timeout`** (mis. `120 sec` atau ketik `0` untuk *No limit*), lalu klik ulang *Generate Petri Net*. |
+| Muncul modal **Invalid Column Mapping** saat import CSV/Excel | Pastikan tepat **1 kolom** bertanda `Case`, minimal **1 kolom** `Activity`, dan minimal **1 kolom** `Timestamp` telah dipilih pada bar atas halaman **Import Dataset**. |
+| Kolom file CSV terlihat menyatu semua dalam 1 kolom | Ubah pilihan **`Delimiter`** di bar bawah halaman **Import Dataset** (mis. dari `Comma (,)` ke `Semicolon (;)` atau `Tab`). |
 
 ---
 
-## 8. Anggota Kelompok 7
+## 8. Pembagian Tugas Tim — Kelompok 7
 
-| NIM | Nama Lengkap | Peran & Kontribusi Utama |
+| NIM | Nama Lengkap | Kontribusi Tahap 1 & Tahap 2 |
 |---|---|---|
-| **24060124120022** | **Nabila Kayla Rafa** | Import & validasi file XES, kontrak DataFrame, serta perhitungan *Dataset Overview / Statistics* |
-| **24060124120021** | **Husni Ulyaa Khanifah** | Arsitektur jendela utama, navigasi antar-halaman, pengelolaan *shared state*, dan dokumentasi |
-| **24060124120040** | **Ovilia Suci Ramadhani** | Implementasi analisis *Case Outcomes & Cycle Time* (Exercise 11.7 A–E) |
-| **24060124130104** | **Mohammad Sulthon Ariefin** | Implementasi analisis *Repeated Fraud Assessment* & *Same-Officer Fraud Rework* (Exercise 11.15 & 11.18) |
-| **24060124120003** | **Farras Hilmy Zaidan** | Implementasi *Re-Accepted Cancelled Offers* (Exercise 11.22), *Case Explorer*, *CSV Exporter*, desain UI *Disco - Lite*, *Process Map*, & *Multi-Format Column Importer* |
+| **24060124120022** | **Nabila Kayla Rafa** | Dataset & Preprocessing (`core/dataset_loader.py`, `core/data_contract.py`), validasi XES/XES.GZ, Sepsis & Statistics Overview |
+| **24060124120021** | **Husni Ulyaa Khanifah** | Algoritma **Alpha Miner** (`analysis/alpha_miner.py`), integrasi discovery & kerangka awal aplikasi |
+| **24060124120040** | **Ovilia Suci Ramadhani** | Algoritma **Inductive Miner** (`analysis/inductive_miner.py`) & analisis *Outcomes & Cycle Time* (`analysis/outcomes_and_cycle_time.py`) |
+| **24060124130104** | **Mohammad Sulthon Ariefin** | **Evaluasi Model** (`analysis/model_evaluation.py`: Soundness WOFLAN, Fitness, Precision, Generalization, Simplicity) & analisis Rework (`analysis/activity_rework.py`, `analysis/same_resource_rework.py`) |
+| **24060124120003** | **Farras Hilmy Zaidan** | **GUI FluxMine & Visualisasi Petri Net** (`ui/pages/petri_net_page.py`, `utils/petri_net_layout.py`, `utils/petri_net_exporter.py` PNG/SVG, `ui/pages/filters_page.py`, `ui/flux_components.py`), Case Explorer, Multi-Format Importer, Load-Balancing CPU/RAM, & Integrasi Akhir |
