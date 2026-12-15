@@ -627,7 +627,7 @@ class FiltersPage(QWidget):
         rc = QVBoxLayout()
         rc.addWidget(QLabel("MIN REPETITIONS"))
         self.spin_rw_cnt = QSpinBox()
-        self.spin_rw_cnt.setRange(2, 50)
+        self.spin_rw_cnt.setRange(1, 50)
         self.spin_rw_cnt.setValue(2)
         self.spin_rw_cnt.valueChanged.connect(self._on_editor_changed)
         rc.addWidget(self.spin_rw_cnt)
