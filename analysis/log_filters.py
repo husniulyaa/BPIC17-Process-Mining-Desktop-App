@@ -86,11 +86,63 @@ def match_top_k_variant_cases(sub: pd.DataFrame, k: int) -> set[str]:
     return set(traces.index[mask].astype(str))
 
 
+def normalize_attribute_value(value: object) -> str:
+    """Represent a non-null event attribute value consistently for filtering."""
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    return text
+
+
+def match_event_attribute_positions(
+    event_df: pd.DataFrame,
+    positions: list[int] | pd.Series,
+    *,
+    attribute: str,
+    selected_values: list[str],
+) -> list[bool]:
+    """Return row masks for an event-level attribute filter."""
+    if attribute not in event_df.columns:
+        return [False] * len(positions)
+
+    pos_list = (
+        [int(value) for value in positions.tolist()]
+        if hasattr(positions, "tolist")
+        else [int(value) for value in positions]
+    )
+    if not pos_list:
+        return []
+
+    selected = {
+        normalize_attribute_value(value)
+        for value in selected_values
+    }
+    includes_empty = "(empty)" in {
+        str(value).strip().lower()
+        for value in selected_values
+    }
+    values = event_df.iloc[pos_list][attribute]
+    return [
+        (
+            normalize_attribute_value(value) in selected
+            or (includes_empty and normalize_attribute_value(value) == "")
+        )
+        for value in values
+    ]
+
+
 __all__ = [
     "TIME_MODES",
     "TIME_MODE_EVENT_AFTER",
     "TIME_MODE_START_IN_RANGE",
     "has_tie_at_rank",
+    "normalize_attribute_value",
+    "match_event_attribute_positions",
     "match_time_cases",
     "match_top_k_variant_cases",
     "variant_ranking",
