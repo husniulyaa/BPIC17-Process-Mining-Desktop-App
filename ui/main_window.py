@@ -22,7 +22,7 @@ import sys
 from typing import Any, Sequence
 
 import pandas as pd
-from PySide6.QtCore import QSize, Qt, QThread, Signal
+from PySide6.QtCore import QMetaMethod, QSize, Qt, QThread, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -85,7 +85,7 @@ TAB_OVERVIEW = TAB_STATISTICS
 # (index, label, breadcrumb_title, tooltip, icon_name, group)
 NAV_SPECS: list[tuple[int, str, str, str, str, str]] = [
     (TAB_MAP, "Process Map", "Process Map", "Interactive Directly-Follows Process Map", "map", "DISCOVERY"),
-    (TAB_PETRI_NET, "Petri Net", "Petri Net", "Alpha Miner & Inductive Miner Petri Net Discovery", "net", "DISCOVERY"),
+    (TAB_PETRI_NET, "Petri Net", "Petri Net", "Alpha, Heuristics & Inductive Miner Petri Net Discovery", "net", "DISCOVERY"),
     (TAB_STATISTICS, "Statistics", "Statistics & Analytics", "Universal Event Log Statistics & Attribute Breakdown", "stats", "DISCOVERY"),
     (TAB_CASES, "Cases && Variants", "Cases & Variants", "Inspect Process Variants & Individual Case Timelines", "cases", "DISCOVERY"),
     (TAB_FILTERS, "Filters", "Log Filters", "Universal Performance, Endpoint, Rework & Follower Filters", "filter", "TOOLS"),
@@ -920,7 +920,16 @@ class MainWindow(QMainWindow):
         )
         if path:
             self.dataset_requested.emit(path)
-            if self.receivers(self.dataset_requested) == 0:
+            # PySide6: receivers() hanya menerima string; pakai isSignalConnected.
+            # Jika pengecekan gagal, anggap sinyal sudah terhubung (seperti di main.py)
+            # agar file tidak dimuat dua kali.
+            try:
+                connected = self.isSignalConnected(
+                    QMetaMethod.fromSignal(self.dataset_requested)
+                )
+            except Exception:  # noqa: BLE001
+                connected = True
+            if not connected:
                 self.load_data_file(path)
 
     def _load_sample_log(self) -> None:

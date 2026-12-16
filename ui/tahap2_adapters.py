@@ -16,6 +16,7 @@ from typing import Any
 import pandas as pd
 
 from analysis.alpha_miner import discover_alpha_miner
+from analysis.heuristics_miner import discover_heuristics_miner
 from analysis.inductive_miner import discover_inductive_miner
 from analysis.model_evaluation import (
     DEFAULT_SOUNDNESS_TIMEOUT,
@@ -32,11 +33,13 @@ from core.data_contract import (
 
 ALGO_ALPHA = "alpha"
 ALGO_INDUCTIVE = "inductive"
+ALGO_HEURISTICS = "heuristics"
 GUI_SOUNDNESS_TIMEOUT = float(DEFAULT_SOUNDNESS_TIMEOUT)
 
 ALGORITHM_LABELS: dict[str, str] = {
     ALGO_ALPHA: "Alpha Miner",
     ALGO_INDUCTIVE: "Inductive Miner",
+    ALGO_HEURISTICS: "Heuristics Miner",
 }
 
 
@@ -46,6 +49,7 @@ def get_module_integration_status() -> dict[str, str]:
         "preprocessing": "core.data_contract.parse_event_timestamps",
         "alpha_miner": "analysis.alpha_miner.discover_alpha_miner",
         "inductive_miner": "analysis.inductive_miner.discover_inductive_miner",
+        "heuristics_miner": "analysis.heuristics_miner.discover_heuristics_miner",
         "evaluation": "analysis.model_evaluation.evaluate_petri_net_model",
     }
 
@@ -122,7 +126,7 @@ def run_discovery_algorithm(
     noise_threshold: float = 0.0,
     apply_team_preprocessing: bool = True,
 ) -> dict[str, Any]:
-    """Run Husni's Alpha Miner or Ovi's Inductive Miner on the preprocessed log."""
+    """Run Alpha / Inductive / Heuristics Miner on the preprocessed log."""
     clean_df, prep_info = prepare_discovery_dataframe(
         event_df,
         apply_team_preprocessing=apply_team_preprocessing,
@@ -146,6 +150,15 @@ def run_discovery_algorithm(
         result["algorithm_key"] = ALGO_INDUCTIVE
         result.setdefault("parameters", {"noise_threshold": nt})
         result["source_module"] = "analysis.inductive_miner.discover_inductive_miner"
+        result["preprocessing_info"] = prep_info
+        result["clean_df"] = clean_df
+        return result
+
+    if algo in (ALGO_HEURISTICS, "heuristics miner", "heuristics_miner", "heuristic miner"):
+        result = dict(discover_heuristics_miner(clean_df))
+        result.setdefault("algorithm", "Heuristics Miner")
+        result["algorithm_key"] = ALGO_HEURISTICS
+        result["source_module"] = "analysis.heuristics_miner.discover_heuristics_miner"
         result["preprocessing_info"] = prep_info
         result["clean_df"] = clean_df
         return result
@@ -300,6 +313,7 @@ def run_model_evaluation(
 
 __all__ = [
     "ALGO_ALPHA",
+    "ALGO_HEURISTICS",
     "ALGO_INDUCTIVE",
     "ALGORITHM_LABELS",
     "get_module_integration_status",

@@ -20,11 +20,12 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QDate, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
+    QDateEdit,
     QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
@@ -41,6 +42,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from analysis.log_filters import (
+    TIME_MODE_EVENT_AFTER,
+    TIME_MODE_START_IN_RANGE,
+    match_time_cases,
+    match_top_k_variant_cases,
+)
 from core.data_contract import (
     ACTIVITY_ATTRIBUTE,
     CASE_ID_ATTRIBUTE,
@@ -64,7 +71,18 @@ FILTER_META: list[tuple[str, str, str, str]] = [
     ("rework", "Activity Rework", "Cases repeating a chosen activity ≥ N times", "settings"),
     ("same_resource", "Same-Resource Rework", "Exact same resource repeating an activity", "cases"),
     ("follower", "Follower (A → B)", "Activity A followed later by Activity B", "net"),
-    ("variation", "Variation", "Keep top K% most frequent trace variants", "stats"),
+    ("variation", "Variation", "Keep top K variants or top K% most frequent variants", "stats"),
+    ("time", "Time", "Case start date range / cases with events after a date", "animation"),
+]
+
+TIME_ZONE_CHOICES: list[tuple[str, str]] = [
+    ("UTC", "UTC"),
+    ("Europe/Amsterdam (zona asli BPIC2012)", "Europe/Amsterdam"),
+    ("Asia/Jakarta (WIB)", "Asia/Jakarta"),
+]
+TIME_MODE_CHOICES: list[tuple[str, str]] = [
+    ("Case starts within date range (first event)", TIME_MODE_START_IN_RANGE),
+    ("Case has an event after end date", TIME_MODE_EVENT_AFTER),
 ]
 
 
@@ -98,7 +116,14 @@ class FilterRule:
             rel = "directly →" if p.get("directly") else "eventually →"
             return f"{a} {rel} {b}"
         if self.kind == "variation":
+            if p.get("mode") == "top_k":
+                return f"Top {int(p.get('top_k', 5))} variants"
             return f"Top {int(p.get('top_pct', 80))}% variants"
+        if self.kind == "time":
+            tz = p.get("tz", "UTC")
+            if p.get("mode") == TIME_MODE_EVENT_AFTER:
+                return f"Has event after {p.get('end', '?')} ({tz})"
+            return f"First event {p.get('start', '?')} → {p.get('end', '?')} ({tz})"
         return self.kind
 
 
@@ -133,15 +158,22 @@ def evaluate_filter_rules(
     total_cases = len(all_cases)
     active_cases = set(all_cases)
 
+    step_counts: list[int] = []  # jumlah case setelah tiap filter aktif
+    prev_count = total_cases
+    last_step_prev = total_cases
     for rule in rules:
-        if not rule.enabled or not active_cases:
+        if not rule.enabled:
             continue
-        sub = work[work["_cid"].isin(active_cases)]
-        matched = _match_single_rule(sub, rule)
-        if rule.keep:
-            active_cases &= matched
-        else:
-            active_cases -= matched
+        if active_cases:
+            sub = work[work["_cid"].isin(active_cases)]
+            matched = _match_single_rule(sub, rule)
+            if rule.keep:
+                active_cases &= matched
+            else:
+                active_cases -= matched
+        last_step_prev = prev_count
+        prev_count = len(active_cases)
+        step_counts.append(prev_count)
 
     mask = event_df[c_col].astype(str).isin(active_cases)
     filtered_df = event_df.loc[mask].copy()
@@ -152,6 +184,9 @@ def evaluate_filter_rules(
         "kept_cases": kept_cases,
         "pct": pct,
         "matched_ids": sorted(active_cases)[:300],
+        "step_counts": step_counts,
+        "last_step_prev": int(last_step_prev),
+        "last_step_pct": (kept_cases / last_step_prev * 100.0) if last_step_prev else 0.0,
     }
 
 
@@ -222,6 +257,22 @@ def _match_single_rule(sub: pd.DataFrame, rule: FilterRule) -> set[str]:
             return set()
         valid = a_first.loc[common] < b_last.loc[common]
         return set(common[valid].astype(str))
+
+    if rule.kind == "time":
+        try:
+            return match_time_cases(
+                sub,
+                mode=str(p.get("mode") or TIME_MODE_START_IN_RANGE),
+                start=str(p.get("start")),
+                end=str(p.get("end")),
+                tz=str(p.get("tz") or "UTC"),
+            )
+        except ValueError:
+            # Konfigurasi tidak valid (mis. rentang terbalik): filter diabaikan.
+            return set(sub["_cid"].unique())
+
+    if rule.kind == "variation" and p.get("mode") == "top_k":
+        return match_top_k_variant_cases(sub, int(p.get("top_k", 5)))
 
     if rule.kind == "variation":
         top_pct = max(5, min(100, int(p.get("top_pct", 80))))
@@ -322,6 +373,8 @@ class FiltersPage(QWidget):
         self._durations_h: np.ndarray = np.array([], dtype=float)
         self._max_dur_h: float = 100.0
         self._rules: list[FilterRule] = []
+        self._data_min_date: str = "2000-01-01"
+        self._data_max_date: str = "2000-01-01"
         self._next_id = 1
         self._selected_rule_id: int | None = None
         self._preview_stats: dict[str, Any] = {"total_cases": 0, "kept_cases": 0, "pct": 0.0}
@@ -667,20 +720,94 @@ class FiltersPage(QWidget):
         fl.addLayout(fm, 2)
         self.cfg_stack.addWidget(w_fol)
 
-        # 5: Variation (Top K%)
+        # 5: Variation (Top K variants atau Top K% of cases)
         w_var = QWidget()
         vl = QHBoxLayout(w_var)
         vl.setContentsMargins(0, 4, 0, 0)
-        vl.addWidget(QLabel("Keep top most frequent variants covering:"))
+        vl.setSpacing(12)
+
+        vm = QVBoxLayout()
+        vm.addWidget(QLabel("VARIANT MODE"))
+        self.combo_var_mode = QComboBox()
+        self.combo_var_mode.addItem("Top K most frequent variants", "top_k")
+        self.combo_var_mode.addItem("Variants covering top % of cases", "pct")
+        self.combo_var_mode.currentIndexChanged.connect(self._on_editor_changed)
+        vm.addWidget(self.combo_var_mode)
+
+        vv = QVBoxLayout()
+        self.lbl_var_value = QLabel("K (NUMBER OF VARIANTS)")
+        vv.addWidget(self.lbl_var_value)
+        self.spin_var_k = QSpinBox()
+        self.spin_var_k.setRange(1, 1000)
+        self.spin_var_k.setValue(5)
+        self.spin_var_k.valueChanged.connect(self._on_editor_changed)
+        vv.addWidget(self.spin_var_k)
         self.spin_var_pct = QSpinBox()
         self.spin_var_pct.setRange(10, 100)
         self.spin_var_pct.setSingleStep(5)
         self.spin_var_pct.setValue(80)
         self.spin_var_pct.setSuffix("% of cases")
         self.spin_var_pct.valueChanged.connect(self._on_editor_changed)
-        vl.addWidget(self.spin_var_pct)
+        vv.addWidget(self.spin_var_pct)
+
+        vl.addLayout(vm, 3)
+        vl.addLayout(vv, 2)
         vl.addStretch(1)
         self.cfg_stack.addWidget(w_var)
+
+        # 6: Time (rentang tanggal start case / event setelah tanggal tertentu)
+        w_time = QWidget()
+        tl = QHBoxLayout(w_time)
+        tl.setContentsMargins(0, 4, 0, 0)
+        tl.setSpacing(12)
+
+        tm = QVBoxLayout()
+        tm.addWidget(QLabel("MODE"))
+        self.combo_time_mode = QComboBox()
+        for label, data in TIME_MODE_CHOICES:
+            self.combo_time_mode.addItem(label, data)
+        self.combo_time_mode.currentIndexChanged.connect(self._on_editor_changed)
+        tm.addWidget(self.combo_time_mode)
+
+        ts_ = QVBoxLayout()
+        ts_.addWidget(QLabel("START DATE (inclusive)"))
+        self.date_time_start = QDateEdit()
+        self.date_time_start.setCalendarPopup(True)
+        self.date_time_start.setDisplayFormat("yyyy-MM-dd")
+        self.date_time_start.dateChanged.connect(self._on_editor_changed)
+        ts_.addWidget(self.date_time_start)
+
+        te = QVBoxLayout()
+        te.addWidget(QLabel("END DATE (inclusive)"))
+        self.date_time_end = QDateEdit()
+        self.date_time_end.setCalendarPopup(True)
+        self.date_time_end.setDisplayFormat("yyyy-MM-dd")
+        self.date_time_end.dateChanged.connect(self._on_editor_changed)
+        te.addWidget(self.date_time_end)
+
+        self.lbl_time_warning = QLabel(
+            "Start date tidak boleh setelah end date."
+        )
+        self.lbl_time_warning.setWordWrap(True)
+        self.lbl_time_warning.setStyleSheet(
+            "color: #dc2626; font-size: 11px; font-weight: 600;"
+        )
+        self.lbl_time_warning.hide()
+        te.addWidget(self.lbl_time_warning)
+
+        tz_ = QVBoxLayout()
+        tz_.addWidget(QLabel("TIME ZONE"))
+        self.combo_time_tz = QComboBox()
+        for label, data in TIME_ZONE_CHOICES:
+            self.combo_time_tz.addItem(label, data)
+        self.combo_time_tz.currentIndexChanged.connect(self._on_editor_changed)
+        tz_.addWidget(self.combo_time_tz)
+
+        tl.addLayout(tm, 3)
+        tl.addLayout(ts_, 2)
+        tl.addLayout(te, 2)
+        tl.addLayout(tz_, 3)
+        self.cfg_stack.addWidget(w_time)
 
     # ------------------------------------------------------------------ API
     def set_event_data(self, event_df: pd.DataFrame | None) -> None:
@@ -720,6 +847,13 @@ class FiltersPage(QWidget):
         self._durations_h = np.clip(durs_h, 0.0, None)
         self._max_dur_h = float(np.max(self._durations_h)) if self._durations_h.size else 24.0
         self._max_dur_h = max(1.0, round(self._max_dur_h, 1))
+
+        valid_ts = ts.dropna()
+        if valid_ts.empty:
+            self._data_min_date = self._data_max_date = "2000-01-01"
+        else:
+            self._data_min_date = valid_ts.min().strftime("%Y-%m-%d")
+            self._data_max_date = valid_ts.max().strftime("%Y-%m-%d")
 
         self._populate_combos()
         self._build_smart_suggestions()
@@ -884,7 +1018,14 @@ class FiltersPage(QWidget):
             return {"activity": first_act, "lifecycle": "(Any)", "min_count": 2}
         if kind == "follower":
             return {"from_act": first_act, "to_act": second_act, "directly": False}
-        return {"top_pct": 80}
+        if kind == "time":
+            return {
+                "mode": TIME_MODE_START_IN_RANGE,
+                "start": getattr(self, "_data_min_date", "2000-01-01"),
+                "end": getattr(self, "_data_max_date", "2000-01-01"),
+                "tz": "UTC",
+            }
+        return {"mode": "pct", "top_pct": 80}
 
     def _add_rule(self, kind: str, custom_params: dict[str, Any] | None = None) -> None:
         params = dict(custom_params) if custom_params is not None else self._default_params_for(kind)
@@ -988,6 +1129,7 @@ class FiltersPage(QWidget):
         return None
 
     def _load_rule_into_editor(self, rule: FilterRule) -> None:
+        self.lbl_time_warning.hide()
         title_map = {k: t for k, t, _, _ in FILTER_META}
         self.lbl_cfg_title.setText(f"{title_map.get(rule.kind, rule.kind)}  ·  {rule.summary()}")
         self.btn_keep.setChecked(rule.keep)
@@ -1027,9 +1169,54 @@ class FiltersPage(QWidget):
             self.combo_fol_mode.blockSignals(False)
         elif rule.kind == "variation":
             self.cfg_stack.setCurrentIndex(5)
-            self.spin_var_pct.blockSignals(True)
+            for w in (self.combo_var_mode, self.spin_var_k, self.spin_var_pct):
+                w.blockSignals(True)
+            self.combo_var_mode.setCurrentIndex(0 if p.get("mode") == "top_k" else 1)
+            self.spin_var_k.setValue(int(p.get("top_k", 5)))
             self.spin_var_pct.setValue(int(p.get("top_pct", 80)))
-            self.spin_var_pct.blockSignals(False)
+            for w in (self.combo_var_mode, self.spin_var_k, self.spin_var_pct):
+                w.blockSignals(False)
+            self._sync_variation_widgets()
+        elif rule.kind == "time":
+            self.cfg_stack.setCurrentIndex(6)
+            widgets = (
+                self.combo_time_mode,
+                self.date_time_start,
+                self.date_time_end,
+                self.combo_time_tz,
+            )
+            for w in widgets:
+                w.blockSignals(True)
+            idx = self.combo_time_mode.findData(p.get("mode", TIME_MODE_START_IN_RANGE))
+            self.combo_time_mode.setCurrentIndex(max(0, idx))
+            self.date_time_start.setDate(
+                QDate.fromString(str(p.get("start", self._data_min_date)), "yyyy-MM-dd")
+            )
+            self.date_time_end.setDate(
+                QDate.fromString(str(p.get("end", self._data_max_date)), "yyyy-MM-dd")
+            )
+            idx = self.combo_time_tz.findData(p.get("tz", "UTC"))
+            self.combo_time_tz.setCurrentIndex(max(0, idx))
+            for w in widgets:
+                w.blockSignals(False)
+
+            loaded_mode = str(p.get("mode", TIME_MODE_START_IN_RANGE))
+            loaded_start = self.date_time_start.date()
+            loaded_end = self.date_time_end.date()
+            self.lbl_time_warning.setVisible(
+                loaded_mode == TIME_MODE_START_IN_RANGE
+                and loaded_start.isValid()
+                and loaded_end.isValid()
+                and loaded_start > loaded_end
+            )
+
+    def _sync_variation_widgets(self) -> None:
+        top_k = self.combo_var_mode.currentData() == "top_k"
+        self.spin_var_k.setVisible(top_k)
+        self.spin_var_pct.setVisible(not top_k)
+        self.lbl_var_value.setText(
+            "K (NUMBER OF VARIANTS)" if top_k else "COVERAGE (% OF CASES)"
+        )
 
     @staticmethod
     def _set_combo_text(cb: QComboBox, text: str) -> None:
@@ -1050,6 +1237,9 @@ class FiltersPage(QWidget):
         rule = self._current_rule()
         if rule is None:
             return
+
+        time_range_invalid = False
+
         if rule.kind == "performance":
             rule.params["min_h"] = float(self.spin_min_h.value())
             rule.params["max_h"] = float(self.spin_max_h.value())
@@ -1068,24 +1258,91 @@ class FiltersPage(QWidget):
             rule.params["to_act"] = self.combo_fol_b.currentText()
             rule.params["directly"] = bool(self.combo_fol_mode.currentData())
         elif rule.kind == "variation":
+            rule.params["mode"] = str(self.combo_var_mode.currentData() or "pct")
+            rule.params["top_k"] = int(self.spin_var_k.value())
             rule.params["top_pct"] = int(self.spin_var_pct.value())
+            self._sync_variation_widgets()
+        elif rule.kind == "time":
+            mode = str(self.combo_time_mode.currentData() or TIME_MODE_START_IN_RANGE)
+            start_date = self.date_time_start.date()
+            end_date = self.date_time_end.date()
 
+            # Mode event-after hanya memakai end date, jadi start date tidak
+            # perlu divalidasi pada mode tersebut.
+            time_range_invalid = (
+                mode == TIME_MODE_START_IN_RANGE
+                and start_date.isValid()
+                and end_date.isValid()
+                and start_date > end_date
+            )
+
+            rule.params["mode"] = mode
+            rule.params["start"] = start_date.toString("yyyy-MM-dd")
+            rule.params["end"] = end_date.toString("yyyy-MM-dd")
+            rule.params["tz"] = str(self.combo_time_tz.currentData() or "UTC")
+
+            self.lbl_time_warning.setVisible(time_range_invalid)
+
+        title_map = {k: t for k, t, _, _ in FILTER_META}
+        self.lbl_cfg_title.setText(
+            f"{title_map.get(rule.kind, rule.kind)}  ·  {rule.summary()}"
+        )
         self._rebuild_rule_cards()
+
+        if time_range_invalid:
+            self.lbl_bar_status.setText(
+                "● Rentang tanggal tidak valid — perbaiki Start Date atau End Date."
+            )
+            self.lbl_matched_pct.setText("Preview belum diperbarui karena rentang tanggal tidak valid.")
+            self.tbl_preview.setRowCount(0)
+            return
+
         self._recompute_preview()
 
     def _recompute_preview(self) -> None:
         if self._full_df is None or self._full_df.empty:
             return
+
+        for rule in self._rules:
+            if not rule.enabled or rule.kind != "time":
+                continue
+            if rule.params.get("mode") != TIME_MODE_START_IN_RANGE:
+                continue
+            start_date = QDate.fromString(str(rule.params.get("start", "")), "yyyy-MM-dd")
+            end_date = QDate.fromString(str(rule.params.get("end", "")), "yyyy-MM-dd")
+            if start_date.isValid() and end_date.isValid() and start_date > end_date:
+                self.lbl_bar_status.setText(
+                    "● Rentang tanggal tidak valid — perbaiki Start Date atau End Date."
+                )
+                self.lbl_matched_pct.setText(
+                    "Preview belum diperbarui karena rentang tanggal tidak valid."
+                )
+                self.tbl_preview.setRowCount(0)
+                return
         filtered_df, stats = evaluate_filter_rules(self._full_df, self._rules)
         self._preview_stats = stats
         cnt = self.active_filter_count()
         self.lbl_matched_pct.setText(
             f"Keeping {stats['kept_cases']:,} / {stats['total_cases']:,} cases ({stats['pct']:.1f}%)"
+            + (
+                f"  ·  last filter: {stats['last_step_pct']:.2f}% of previous step"
+                if cnt >= 2
+                else ""
+            )
         )
+        step_txt = ""
+        if cnt >= 2:
+            step_txt = (
+                f"  ·  Last filter keeps {stats['kept_cases']:,} of "
+                f"{stats['last_step_prev']:,} cases from previous step "
+                f"({stats['last_step_pct']:.2f}%)"
+            )
         self.lbl_bar_status.setText(
             f"● Preview updated with {cnt} active filter(s)  ·  "
-            f"Keeping {stats['kept_cases']:,} / {stats['total_cases']:,} cases ({stats['pct']:.1f}%)"
+            f"Keeping {stats['kept_cases']:,} / {stats['total_cases']:,} cases "
+            f"({stats['pct']:.1f}%)" + step_txt
         )
+        self.lbl_matched_pct.setToolTip(step_txt.strip(" ·"))
 
         # Populate compact preview table (up to 60 matched cases)
         self.tbl_preview.setRowCount(0)
@@ -1123,6 +1380,26 @@ class FiltersPage(QWidget):
     def _apply_filters_to_workspace(self) -> None:
         if self._full_df is None or self._full_df.empty:
             return
+
+        for rule in self._rules:
+            if not rule.enabled or rule.kind != "time":
+                continue
+            if rule.params.get("mode") != TIME_MODE_START_IN_RANGE:
+                continue
+
+            start_date = QDate.fromString(str(rule.params.get("start", "")), "yyyy-MM-dd")
+            end_date = QDate.fromString(str(rule.params.get("end", "")), "yyyy-MM-dd")
+            if start_date.isValid() and end_date.isValid() and start_date > end_date:
+                if rule.rule_id == self._selected_rule_id:
+                    self.lbl_time_warning.setVisible(True)
+                self.lbl_bar_status.setText(
+                    "● Filter tidak diterapkan: Start Date tidak boleh setelah End Date."
+                )
+                self.lbl_matched_pct.setText(
+                    "Perbaiki rentang tanggal sebelum menerapkan filter."
+                )
+                return
+
         filtered_df, stats = evaluate_filter_rules(self._full_df, self._rules)
         cnt = self.active_filter_count()
         summary = (
