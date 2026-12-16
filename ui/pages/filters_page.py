@@ -24,6 +24,7 @@ from PySide6.QtCore import QDate, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QDoubleSpinBox,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMenu,
     QPushButton,
     QScrollArea,
@@ -45,6 +47,7 @@ from PySide6.QtWidgets import (
 from analysis.log_filters import (
     TIME_MODE_EVENT_AFTER,
     TIME_MODE_START_IN_RANGE,
+    match_event_attribute_positions,
     match_time_cases,
     match_top_k_variant_cases,
 )
@@ -73,6 +76,7 @@ FILTER_META: list[tuple[str, str, str, str]] = [
     ("follower", "Follower (A → B)", "Activity A followed later by Activity B", "net"),
     ("variation", "Variation", "Keep top K variants or top K% most frequent variants", "stats"),
     ("time", "Time", "Case start date range / cases with events after a date", "animation"),
+    ("event_attribute", "Event Attribute", "Keep events matching values of a selected event attribute", "filter"),
 ]
 
 TIME_ZONE_CHOICES: list[tuple[str, str]] = [
@@ -89,7 +93,7 @@ TIME_MODE_CHOICES: list[tuple[str, str]] = [
 @dataclass
 class FilterRule:
     rule_id: int
-    kind: str  # performance | endpoints | rework | same_resource | follower | variation
+    kind: str  # performance | endpoints | rework | same_resource | follower | variation | time | event_attribute
     enabled: bool = True
     keep: bool = True  # True = Keep selected, False = Remove selected
     params: dict[str, Any] = field(default_factory=dict)
@@ -124,6 +128,16 @@ class FilterRule:
             if p.get("mode") == TIME_MODE_EVENT_AFTER:
                 return f"Has event after {p.get('end', '?')} ({tz})"
             return f"First event {p.get('start', '?')} → {p.get('end', '?')} ({tz})"
+        if self.kind == "event_attribute":
+            attribute = p.get("attribute") or "(select attribute)"
+            values = p.get("values") or []
+            if len(values) == 1:
+                value_text = str(values[0])
+            elif values:
+                value_text = f"{len(values)} values"
+            else:
+                value_text = "No values selected"
+            return f"{attribute} = {value_text}"
         return self.kind
 
 
@@ -149,10 +163,11 @@ def evaluate_filter_rules(
             "_ts": ts,
             "_res": event_df[r_col].fillna("").astype(str).str.strip() if r_col in event_df.columns else "",
             "_lc": event_df[l_col].fillna("").astype(str).str.strip().str.lower() if l_col in event_df.columns else "",
+            "_pos": np.arange(len(event_df), dtype=np.int64),
         },
         index=event_df.index,
     )
-    work = work.sort_values(["_cid", "_ts"], kind="mergesort")
+    work = work.sort_values(["_cid", "_ts", "_pos"], kind="mergesort")
 
     all_cases = set(work["_cid"].unique())
     total_cases = len(all_cases)
@@ -164,19 +179,39 @@ def evaluate_filter_rules(
     for rule in rules:
         if not rule.enabled:
             continue
-        if active_cases:
+        if rule.kind == "event_attribute":
+            attribute = str(rule.params.get("attribute") or "")
+            selected_values = [
+                str(value)
+                for value in (rule.params.get("values") or [])
+            ]
+            positions = work["_pos"].tolist()
+            matches = match_event_attribute_positions(
+                event_df,
+                positions,
+                attribute=attribute,
+                selected_values=selected_values,
+            )
+            if rule.keep:
+                row_keep = np.asarray(matches, dtype=bool)
+            else:
+                row_keep = ~np.asarray(matches, dtype=bool)
+            work = work.iloc[np.flatnonzero(row_keep)].copy()
+            active_cases = set(work["_cid"].unique())
+        elif active_cases:
             sub = work[work["_cid"].isin(active_cases)]
             matched = _match_single_rule(sub, rule)
             if rule.keep:
                 active_cases &= matched
             else:
                 active_cases -= matched
+            work = work[work["_cid"].isin(active_cases)].copy()
         last_step_prev = prev_count
         prev_count = len(active_cases)
         step_counts.append(prev_count)
 
-    mask = event_df[c_col].astype(str).isin(active_cases)
-    filtered_df = event_df.loc[mask].copy()
+    positions = sorted(set(int(position) for position in work["_pos"].tolist()))
+    filtered_df = event_df.iloc[positions].copy()
     kept_cases = len(active_cases)
     pct = (kept_cases / total_cases * 100.0) if total_cases else 0.0
     return filtered_df, {
@@ -370,6 +405,9 @@ class FiltersPage(QWidget):
         self._full_df: pd.DataFrame | None = None
         self._activities: list[str] = []
         self._lifecycles: list[str] = []
+        self._event_attributes: list[str] = []
+        self._event_attribute_values: dict[str, list[str]] = {}
+        self._event_value_widgets: dict[str, QCheckBox] = {}
         self._durations_h: np.ndarray = np.array([], dtype=float)
         self._max_dur_h: float = 100.0
         self._rules: list[FilterRule] = []
@@ -809,6 +847,88 @@ class FiltersPage(QWidget):
         tl.addLayout(tz_, 3)
         self.cfg_stack.addWidget(w_time)
 
+        # 7: Event Attribute (level event, not case-level)
+        w_evt = QWidget()
+        evt = QVBoxLayout(w_evt)
+        evt.setContentsMargins(0, 4, 0, 0)
+        evt.setSpacing(8)
+
+        evt_top = QHBoxLayout()
+        evt_top.setSpacing(10)
+
+        attr_col = QVBoxLayout()
+        attr_col.addWidget(QLabel("EVENT ATTRIBUTE"))
+        self.combo_event_attribute = QComboBox()
+        self.combo_event_attribute.setMinimumWidth(220)
+        self.combo_event_attribute.currentIndexChanged.connect(
+            self._on_event_attribute_changed
+        )
+        attr_col.addWidget(self.combo_event_attribute)
+        evt_top.addLayout(attr_col, 2)
+
+        prefix_col = QVBoxLayout()
+        prefix_col.addWidget(QLabel("VALUE PREFIX"))
+        prefix_row = QHBoxLayout()
+        self.txt_event_prefix = QLineEdit()
+        self.txt_event_prefix.setPlaceholderText("Example: A_")
+        prefix_row.addWidget(self.txt_event_prefix, 1)
+        self.btn_event_select_prefix = QPushButton("Select Prefix")
+        self.btn_event_select_prefix.setObjectName("toolbarBtn")
+        self.btn_event_select_prefix.clicked.connect(
+            self._select_event_values_by_prefix
+        )
+        prefix_row.addWidget(self.btn_event_select_prefix)
+        prefix_col.addLayout(prefix_row)
+        evt_top.addLayout(prefix_col, 2)
+        evt.addLayout(evt_top)
+
+        value_tools = QHBoxLayout()
+        value_tools.setSpacing(8)
+        self.txt_event_value_search = QLineEdit()
+        self.txt_event_value_search.setPlaceholderText("Search values...")
+        self.txt_event_value_search.textChanged.connect(
+            self._refresh_event_value_visibility
+        )
+        value_tools.addWidget(self.txt_event_value_search, 1)
+
+        self.btn_event_select_all = QPushButton("Select All")
+        self.btn_event_select_all.setObjectName("toolbarBtn")
+        self.btn_event_select_all.clicked.connect(
+            self._select_all_visible_event_values
+        )
+        value_tools.addWidget(self.btn_event_select_all)
+
+        self.btn_event_clear = QPushButton("Clear Selection")
+        self.btn_event_clear.setObjectName("toolbarBtn")
+        self.btn_event_clear.clicked.connect(
+            self._clear_event_value_selection
+        )
+        value_tools.addWidget(self.btn_event_clear)
+        evt.addLayout(value_tools)
+
+        self.lbl_event_value_count = QLabel("0 of 0 values selected")
+        self.lbl_event_value_count.setObjectName("pageSubtitle")
+        evt.addWidget(self.lbl_event_value_count)
+
+        self.event_values_scroll = QScrollArea(w_evt)
+        self.event_values_scroll.setWidgetResizable(True)
+        self.event_values_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.event_values_scroll.setMaximumHeight(190)
+        self.event_values_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
+        self.event_values_container = QWidget()
+        self.event_values_container.setObjectName("fluxTransparent")
+        self.event_values_layout = QVBoxLayout(self.event_values_container)
+        self.event_values_layout.setContentsMargins(2, 2, 2, 2)
+        self.event_values_layout.setSpacing(4)
+        self.event_values_layout.addStretch(1)
+        self.event_values_scroll.setWidget(self.event_values_container)
+        evt.addWidget(self.event_values_scroll)
+
+        self.cfg_stack.addWidget(w_evt)
+
     # ------------------------------------------------------------------ API
     def set_event_data(self, event_df: pd.DataFrame | None) -> None:
         self._full_df = event_df
@@ -818,6 +938,8 @@ class FiltersPage(QWidget):
         if event_df is None or event_df.empty:
             self._activities = []
             self._lifecycles = []
+            self._event_attributes = []
+            self._event_attribute_values = {}
             self._durations_h = np.array([], dtype=float)
             self.empty_state.show()
             self.main_body.hide()
@@ -838,6 +960,56 @@ class FiltersPage(QWidget):
             )
         else:
             self._lifecycles = ["(Any)"]
+
+        excluded_event_columns = {
+            CASE_ID_ATTRIBUTE,
+            ACTIVITY_ATTRIBUTE,
+            TIMESTAMP_ATTRIBUTE,
+        }
+        self._event_attributes = []
+        self._event_attribute_values = {}
+        for column in event_df.columns:
+            name = str(column)
+            if name in excluded_event_columns:
+                continue
+            if name.startswith("case:"):
+                continue
+            if name.startswith("time:"):
+                continue
+            values = sorted(
+                {
+                    str(value).strip()
+                    for value in event_df[name].dropna().tolist()
+                    if str(value).strip()
+                },
+                key=lambda value: value.lower(),
+            )
+            if event_df[name].isna().any() or any(
+                str(value).strip() == ""
+                for value in event_df[name].tolist()
+            ):
+                values.append("(empty)")
+            if values:
+                self._event_attributes.append(name)
+                self._event_attribute_values[name] = values
+
+        # Activity and lifecycle remain directly usable as event attributes.
+        if ACTIVITY_ATTRIBUTE in event_df.columns:
+            activity_values = sorted(
+                {
+                    str(value).strip()
+                    for value in event_df[ACTIVITY_ATTRIBUTE].dropna().tolist()
+                    if str(value).strip()
+                },
+                key=lambda value: value.lower(),
+            )
+            if event_df[ACTIVITY_ATTRIBUTE].isna().any() or any(
+                str(value).strip() == ""
+                for value in event_df[ACTIVITY_ATTRIBUTE].tolist()
+            ):
+                activity_values.append("(empty)")
+            self._event_attributes.insert(0, ACTIVITY_ATTRIBUTE)
+            self._event_attribute_values[ACTIVITY_ATTRIBUTE] = activity_values
 
         # Precompute case durations for histogram
         ts = parse_event_timestamps(event_df[TIMESTAMP_ATTRIBUTE])
@@ -895,6 +1067,11 @@ class FiltersPage(QWidget):
             cb.addItems(self._activities)
             cb.blockSignals(False)
 
+        self.combo_event_attribute.blockSignals(True)
+        self.combo_event_attribute.clear()
+        self.combo_event_attribute.addItems(self._event_attributes)
+        self.combo_event_attribute.blockSignals(False)
+
         self.combo_rw_lc.blockSignals(True)
         self.combo_rw_lc.clear()
         self.combo_rw_lc.addItems(self._lifecycles)
@@ -914,6 +1091,42 @@ class FiltersPage(QWidget):
                 {"top_pct": 80},
             ),
         ]
+
+        a_values = self._event_attribute_values.get(ACTIVITY_ATTRIBUTE, [])
+        a_prefix_values = [value for value in a_values if value.startswith("A_")]
+        if a_prefix_values:
+            suggestions.append(
+                (
+                    "event_attribute",
+                    "A1: Activities starting with A_",
+                    "Keep only event records whose activity name starts with A_.",
+                    {
+                        "attribute": ACTIVITY_ATTRIBUTE,
+                        "values": a_prefix_values,
+                        "prefix": "A_",
+                    },
+                )
+            )
+
+        lc_values = self._event_attribute_values.get(OPTIONAL_ATTRIBUTES[0], [])
+        complete_values = [
+            value
+            for value in lc_values
+            if str(value).strip().lower() == "complete"
+        ]
+        if complete_values:
+            suggestions.append(
+                (
+                    "event_attribute",
+                    "A2: Lifecycle COMPLETE",
+                    "Keep only event records with lifecycle transition COMPLETE.",
+                    {
+                        "attribute": OPTIONAL_ATTRIBUTES[0],
+                        "values": complete_values,
+                        "prefix": "",
+                    },
+                )
+            )
 
         # Data-driven suggestions (adapts automatically to BPIC17, Sepsis, or any log!)
         act_lower = {a.lower(): a for a in self._activities}
@@ -1024,6 +1237,18 @@ class FiltersPage(QWidget):
                 "start": getattr(self, "_data_min_date", "2000-01-01"),
                 "end": getattr(self, "_data_max_date", "2000-01-01"),
                 "tz": "UTC",
+            }
+        if kind == "event_attribute":
+            attribute = (
+                ACTIVITY_ATTRIBUTE
+                if ACTIVITY_ATTRIBUTE in self._event_attributes
+                else (self._event_attributes[0] if self._event_attributes else "")
+            )
+            values = list(self._event_attribute_values.get(attribute, []))
+            return {
+                "attribute": attribute,
+                "values": values,
+                "prefix": "A_" if attribute == ACTIVITY_ATTRIBUTE else "",
             }
         return {"mode": "pct", "top_pct": 80}
 
@@ -1209,6 +1434,126 @@ class FiltersPage(QWidget):
                 and loaded_end.isValid()
                 and loaded_start > loaded_end
             )
+        elif rule.kind == "event_attribute":
+            self.cfg_stack.setCurrentIndex(7)
+            attribute = str(p.get("attribute") or "")
+            self.combo_event_attribute.blockSignals(True)
+            idx = self.combo_event_attribute.findText(
+                attribute,
+                Qt.MatchFlag.MatchFixedString,
+            )
+            if idx >= 0:
+                self.combo_event_attribute.setCurrentIndex(idx)
+            elif self.combo_event_attribute.count():
+                self.combo_event_attribute.setCurrentIndex(0)
+                attribute = self.combo_event_attribute.currentText()
+                rule.params["attribute"] = attribute
+            self.combo_event_attribute.blockSignals(False)
+            self.txt_event_prefix.blockSignals(True)
+            self.txt_event_prefix.setText(str(p.get("prefix") or ""))
+            self.txt_event_prefix.blockSignals(False)
+            self.txt_event_value_search.blockSignals(True)
+            self.txt_event_value_search.clear()
+            self.txt_event_value_search.blockSignals(False)
+            self._populate_event_attribute_values(
+                attribute,
+                list(p.get("values") or []),
+            )
+
+    def _on_event_attribute_changed(self, _index: int = -1) -> None:
+        rule = self._current_rule()
+        if rule is None or rule.kind != "event_attribute":
+            return
+        attribute = self.combo_event_attribute.currentText()
+        if not attribute:
+            return
+        rule.params["attribute"] = attribute
+        rule.params["values"] = []
+        rule.params["prefix"] = (
+            "A_" if attribute == ACTIVITY_ATTRIBUTE else ""
+        )
+        self.txt_event_prefix.blockSignals(True)
+        self.txt_event_prefix.setText(str(rule.params["prefix"]))
+        self.txt_event_prefix.blockSignals(False)
+        self._populate_event_attribute_values(attribute, [])
+        self._on_editor_changed()
+
+    def _populate_event_attribute_values(
+        self,
+        attribute: str,
+        selected_values: list[str],
+    ) -> None:
+        while self.event_values_layout.count() > 1:
+            item = self.event_values_layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        self._event_value_widgets = {}
+
+        values = self._event_attribute_values.get(attribute, [])
+        selected = set(str(value) for value in selected_values)
+        for value in values:
+            checkbox = QCheckBox(value)
+            checkbox.setChecked(value in selected)
+            checkbox.toggled.connect(
+                lambda _checked=False, v=value: self._on_event_value_toggled(v)
+            )
+            self.event_values_layout.insertWidget(
+                self.event_values_layout.count() - 1,
+                checkbox,
+            )
+            self._event_value_widgets[value] = checkbox
+
+        self._refresh_event_value_visibility()
+        self._update_event_value_count()
+
+    def _on_event_value_toggled(self, _value: str) -> None:
+        rule = self._current_rule()
+        if rule is None or rule.kind != "event_attribute":
+            return
+        rule.params["values"] = [
+            value
+            for value, checkbox in self._event_value_widgets.items()
+            if checkbox.isChecked()
+        ]
+        self._update_event_value_count()
+        self._on_editor_changed()
+
+    def _refresh_event_value_visibility(self, *_args: Any) -> None:
+        query = self.txt_event_value_search.text().strip().lower()
+        for value, checkbox in self._event_value_widgets.items():
+            checkbox.setVisible(not query or query in value.lower())
+
+    def _select_all_visible_event_values(self) -> None:
+        for checkbox in self._event_value_widgets.values():
+            if checkbox.isVisible():
+                checkbox.setChecked(True)
+
+    def _clear_event_value_selection(self) -> None:
+        for checkbox in self._event_value_widgets.values():
+            checkbox.setChecked(False)
+
+    def _select_event_values_by_prefix(self) -> None:
+        prefix = self.txt_event_prefix.text().strip()
+        if not prefix:
+            return
+        for value, checkbox in self._event_value_widgets.items():
+            if value.startswith(prefix):
+                checkbox.setChecked(True)
+        rule = self._current_rule()
+        if rule is not None and rule.kind == "event_attribute":
+            rule.params["prefix"] = prefix
+            self._on_editor_changed()
+
+    def _update_event_value_count(self) -> None:
+        total = len(self._event_value_widgets)
+        selected = sum(
+            1
+            for checkbox in self._event_value_widgets.values()
+            if checkbox.isChecked()
+        )
+        self.lbl_event_value_count.setText(
+            f"{selected} of {total} values selected"
+        )
 
     def _sync_variation_widgets(self) -> None:
         top_k = self.combo_var_mode.currentData() == "top_k"
@@ -1282,6 +1627,14 @@ class FiltersPage(QWidget):
             rule.params["tz"] = str(self.combo_time_tz.currentData() or "UTC")
 
             self.lbl_time_warning.setVisible(time_range_invalid)
+        elif rule.kind == "event_attribute":
+            rule.params["attribute"] = self.combo_event_attribute.currentText()
+            rule.params["prefix"] = self.txt_event_prefix.text().strip()
+            rule.params["values"] = [
+                value
+                for value, checkbox in self._event_value_widgets.items()
+                if checkbox.isChecked()
+            ]
 
         title_map = {k: t for k, t, _, _ in FILTER_META}
         self.lbl_cfg_title.setText(

@@ -10,6 +10,7 @@ from analysis.log_filters import (
     TIME_MODE_EVENT_AFTER,
     TIME_MODE_START_IN_RANGE,
     has_tie_at_rank,
+    match_event_attribute_positions,
     match_time_cases,
     match_top_k_variant_cases,
     variant_ranking,
@@ -151,6 +152,105 @@ class TopKVariantTests(unittest.TestCase):
 
 class FilterRuleIntegrationTests(unittest.TestCase):
     """Integrasi dengan evaluate_filter_rules (dilewati jika PySide6 tidak ada)."""
+
+    def test_event_attribute_handles_none_and_empty_values(self) -> None:
+        df = pd.DataFrame(
+            {
+                CASE_ID_ATTRIBUTE: ["c1", "c1", "c2"],
+                ACTIVITY_ATTRIBUTE: ["A", None, "   "],
+                TIMESTAMP_ATTRIBUTE: [
+                    "2011-11-01T10:00:00Z",
+                    "2011-11-01T11:00:00Z",
+                    "2011-11-02T10:00:00Z",
+                ],
+            }
+        )
+        matches = match_event_attribute_positions(
+            df,
+            [0, 1, 2],
+            attribute=ACTIVITY_ATTRIBUTE,
+            selected_values=["(empty)"],
+        )
+        self.assertEqual(matches, [False, True, True])
+
+    def test_event_attribute_activity_prefix_keeps_matching_events_only(self) -> None:
+        df = pd.DataFrame(
+            {
+                CASE_ID_ATTRIBUTE: ["c1", "c1", "c2", "c2"],
+                ACTIVITY_ATTRIBUTE: ["A_SUBMITTED", "O_CREATED", "A_APPROVED", "O_CANCELLED"],
+                TIMESTAMP_ATTRIBUTE: [
+                    "2011-11-01T10:00:00Z",
+                    "2011-11-01T11:00:00Z",
+                    "2011-11-02T10:00:00Z",
+                    "2011-11-02T11:00:00Z",
+                ],
+                "lifecycle:transition": ["COMPLETE", "COMPLETE", "COMPLETE", "START"],
+                "case:AMOUNT_REQ": [15000, 15000, 18000, 18000],
+            }
+        )
+
+        positions = [0, 1, 2, 3]
+        matches = match_event_attribute_positions(
+            df,
+            positions,
+            attribute=ACTIVITY_ATTRIBUTE,
+            selected_values=["A_SUBMITTED", "A_APPROVED"],
+        )
+        self.assertEqual(matches, [True, False, True, False])
+
+        try:
+            from ui.pages.filters_page import FilterRule, evaluate_filter_rules
+        except ImportError:
+            self.skipTest("PySide6 tidak tersedia")
+
+        rule = FilterRule(
+            rule_id=1,
+            kind="event_attribute",
+            params={
+                "attribute": ACTIVITY_ATTRIBUTE,
+                "values": ["A_SUBMITTED", "A_APPROVED"],
+            },
+        )
+        out, stats = evaluate_filter_rules(df, [rule])
+        self.assertEqual(out[ACTIVITY_ATTRIBUTE].tolist(), ["A_SUBMITTED", "A_APPROVED"])
+        self.assertEqual(stats["kept_cases"], 2)
+        self.assertEqual(out["case:AMOUNT_REQ"].tolist(), [15000, 18000])
+        self.assertEqual(out["lifecycle:transition"].tolist(), ["COMPLETE", "COMPLETE"])
+
+    def test_event_attribute_lifecycle_complete_keeps_only_complete_events(self) -> None:
+        df = pd.DataFrame(
+            {
+                CASE_ID_ATTRIBUTE: ["c1", "c1", "c2", "c2"],
+                ACTIVITY_ATTRIBUTE: ["A_SUBMITTED", "A_APPROVED", "A_DECLINED", "A_CANCELLED"],
+                TIMESTAMP_ATTRIBUTE: [
+                    "2011-11-01T10:00:00Z",
+                    "2011-11-01T11:00:00Z",
+                    "2011-11-02T10:00:00Z",
+                    "2011-11-02T11:00:00Z",
+                ],
+                "lifecycle:transition": ["COMPLETE", "START", "COMPLETE", "COMPLETE"],
+            }
+        )
+
+        try:
+            from ui.pages.filters_page import FilterRule, evaluate_filter_rules
+        except ImportError:
+            self.skipTest("PySide6 tidak tersedia")
+
+        rule = FilterRule(
+            rule_id=1,
+            kind="event_attribute",
+            params={
+                "attribute": "lifecycle:transition",
+                "values": ["COMPLETE"],
+            },
+        )
+        out, stats = evaluate_filter_rules(df, [rule])
+        self.assertTrue(
+            out["lifecycle:transition"].eq("COMPLETE").all()
+        )
+        self.assertEqual(out[ACTIVITY_ATTRIBUTE].tolist(), ["A_SUBMITTED", "A_DECLINED", "A_CANCELLED"])
+        self.assertEqual(stats["kept_cases"], 2)
 
     def test_rules_keep_all_events_of_matching_cases(self) -> None:
         try:
