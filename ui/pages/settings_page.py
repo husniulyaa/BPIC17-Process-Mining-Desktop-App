@@ -196,6 +196,7 @@ class SettingsPage(QWidget):
         self.combo_default_algo = QComboBox()
         self.combo_default_algo.addItem("Inductive Miner (noise_threshold=0.0)", "inductive")
         self.combo_default_algo.addItem("Alpha Miner (Default)", "alpha")
+        self.combo_default_algo.addItem("Heuristics Miner (PM4Py default)", "heuristics")
         self.combo_default_algo.currentIndexChanged.connect(self._emit_engine_defaults)
         e_lay.addWidget(self.combo_default_algo)
 

@@ -74,7 +74,9 @@ from ui.flux_components import (
     get_theme_palette,
 )
 from ui.tahap2_adapters import (
+    ALGORITHM_LABELS,
     ALGO_ALPHA,
+    ALGO_HEURISTICS,
     ALGO_INDUCTIVE,
     GUI_SOUNDNESS_TIMEOUT,
     get_module_integration_status,
@@ -101,7 +103,7 @@ def _run_discovery_and_eval_job(
     """Serialized background job executed by ``GLOBAL_TASK_SCHEDULER``."""
     bundle: dict[str, dict[str, Any]] = {}
     for algo_key in algorithms:
-        pretty = "Alpha Miner" if algo_key == ALGO_ALPHA else "Inductive Miner"
+        pretty = ALGORITHM_LABELS.get(algo_key, str(algo_key))
         emit_stage(f"Mining Petri Net ({pretty})…")
         disc = run_discovery_algorithm(
             event_df,
@@ -466,11 +468,13 @@ class PetriNetPage(QWidget):
         self.combo_algo = QComboBox()
         self.combo_algo.addItem("Inductive Miner (noise_threshold=0.0)", ALGO_INDUCTIVE)
         self.combo_algo.addItem("Alpha Miner (Default)", ALGO_ALPHA)
+        self.combo_algo.addItem("Heuristics Miner (PM4Py default)", ALGO_HEURISTICS)
         self.combo_algo.currentIndexChanged.connect(self._on_algorithm_changed)
         c1.addWidget(self.combo_algo)
 
         # Alpha parameter pill
         self.lbl_param_alpha = QLabel("Parameters: Default (parameter-free)")
+        self.lbl_param_alpha.setWordWrap(True)
         self.lbl_param_alpha.setStyleSheet(
             "background: #253018; border: 1px solid #3C4D25; border-radius: 7px; "
             "padding: 5px 9px; color: #C2FF3D; font-size: 11px; font-weight: 600;"
@@ -533,7 +537,7 @@ class PetriNetPage(QWidget):
         self.btn_discover.clicked.connect(self.run_selected_discovery)
         c1.addWidget(self.btn_discover)
 
-        self.btn_compare = QPushButton("Compare Alpha vs Inductive")
+        self.btn_compare = QPushButton("Compare Alpha vs Inductive vs Heuristics")
         self.btn_compare.setObjectName("toolbarBtn")
         self.btn_compare.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_compare.setEnabled(False)
@@ -780,7 +784,9 @@ class PetriNetPage(QWidget):
 
     def run_compare_both(self) -> None:
         target = str(self.combo_algo.currentData() or ALGO_INDUCTIVE)
-        self._start_worker([ALGO_ALPHA, ALGO_INDUCTIVE], target_active=target)
+        self._start_worker(
+            [ALGO_ALPHA, ALGO_HEURISTICS, ALGO_INDUCTIVE], target_active=target
+        )
 
     def fit_view(self) -> int:
         return self.view.fit_scene()
@@ -867,7 +873,7 @@ class PetriNetPage(QWidget):
             return None
 
         rows: list[dict[str, Any]] = []
-        for algo_key in (ALGO_ALPHA, ALGO_INDUCTIVE):
+        for algo_key in (ALGO_ALPHA, ALGO_HEURISTICS, ALGO_INDUCTIVE):
             res = self._results_by_algo.get(algo_key)
             if not res:
                 continue
@@ -1143,7 +1149,11 @@ class PetriNetPage(QWidget):
     def _refresh_comparison_table(self) -> None:
         self.cmp_table.blockSignals(True)
         self.cmp_table.setRowCount(0)
-        ordered_keys = [k for k in (ALGO_ALPHA, ALGO_INDUCTIVE) if k in self._results_by_algo]
+        ordered_keys = [
+            k
+            for k in (ALGO_ALPHA, ALGO_HEURISTICS, ALGO_INDUCTIVE)
+            if k in self._results_by_algo
+        ]
         for row_idx, algo_key in enumerate(ordered_keys):
             res = self._results_by_algo[algo_key]
             ev = res.get("evaluation") or {}
@@ -1483,9 +1493,17 @@ class PetriNetPage(QWidget):
     # ------------------------------------------------------------ UI HANDLERS
     def _on_algorithm_changed(self) -> None:
         algo_key = str(self.combo_algo.currentData() or ALGO_INDUCTIVE)
-        is_alpha = algo_key == ALGO_ALPHA
-        self.lbl_param_alpha.setVisible(is_alpha)
-        self.param_im_box.setVisible(not is_alpha)
+        is_inductive = algo_key == ALGO_INDUCTIVE
+        if algo_key == ALGO_HEURISTICS:
+            self.lbl_param_alpha.setText("Parameters: PM4Py default")
+            self.lbl_param_alpha.setToolTip(
+                "dependency_threshold=0.5, and_threshold=0.65, loop_two_threshold=0.5"
+            )
+        else:
+            self.lbl_param_alpha.setText("Parameters: Default (parameter-free)")
+            self.lbl_param_alpha.setToolTip("")
+        self.lbl_param_alpha.setVisible(not is_inductive)
+        self.param_im_box.setVisible(is_inductive)
         if algo_key in self._results_by_algo:
             self._display_algorithm_result(algo_key)
 
